@@ -98,6 +98,7 @@ jobs:
         with:
           name: ${{ matrix.tool }}-prebuilt
           path: ${{ matrix.dir }}/prebuilt/**/${{ matrix.tool }}
+          retention-days: ${{ inputs.commit && 1 || 7 }}
           if-no-files-found: error
 
       - name: Commit to main
