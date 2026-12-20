@@ -152,8 +152,8 @@ fetch() {
     fi
     if [ -n "$BB" ]; then
         rm -f "$_o"
-        if [ -n "$_ref" ]; then bounded $((TIMEOUT + CAP_EXTRA)) "$BB" wget -q -T "$TIMEOUT" --header "Referer: $_ref" --no-check-certificate -O "$_o" "$_u" 2>/dev/null
-        else bounded $((TIMEOUT + CAP_EXTRA)) "$BB" wget -q -T "$TIMEOUT" --no-check-certificate -O "$_o" "$_u" 2>/dev/null; fi
+        if [ -n "$_ref" ]; then bounded $((TIMEOUT + CAP_EXTRA)) "$BB" wget -q -T "$TIMEOUT" --header "Referer: $_ref" -O "$_o" "$_u" 2>/dev/null
+        else bounded $((TIMEOUT + CAP_EXTRA)) "$BB" wget -q -T "$TIMEOUT" -O "$_o" "$_u" 2>/dev/null; fi
         [ -s "$_o" ] && return 0
     fi
     if command -v curl >/dev/null 2>&1; then
@@ -261,7 +261,8 @@ fi
 PIXEL_DEVICES="bluejay|Pixel 6a"
 NDEV=$(printf '%s\n' "$PIXEL_DEVICES" | $GREP -c .)
 
-# 3. query builds per product until one yields a canary; bounded triesTHISDEV=$(getprop ro.product.device 2>/dev/null)
+# 3. query builds per product until one yields a canary; bounded tries
+THISDEV=$(getprop ro.product.device 2>/dev/null)
 MODEL=""; PRODUCT=""; DEVICE=""; ID=""; INCREMENTAL=""
 
 parse_canary() { # reads $W/builds.json -> sets ID/INCREMENTAL, 0 on a canary hit
@@ -309,7 +310,8 @@ fi
 { [ -z "$PRODUCT" ] || [ -z "$ID" ] || [ -z "$INCREMENTAL" ]; } && { log "no canary build found."; exit 1; }
 log "device: ${MODEL:-?} ($PRODUCT) build $ID"
 
-# 4. security patch: derive from ID first, else reuse existing/currentSECURITY_PATCH=""
+# 4. security patch: derive from ID first, else reuse existing/current
+SECURITY_PATCH=""
 _seg=$(printf '%s' "$ID" | tr '.' '\n' | $GREP -E '^[0-9]{6}$' | head -n1)
 [ -n "$_seg" ] && SECURITY_PATCH="20$(echo "$_seg" | cut -c1-2)-$(echo "$_seg" | cut -c3-4)-05"
 if [ -z "$SECURITY_PATCH" ]; then

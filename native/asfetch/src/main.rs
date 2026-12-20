@@ -12,9 +12,9 @@
 // used if no IPv4 address connects within a short grace window, because on some
 // carriers the IPv6 handshake completes (a middlebox answers the SYN) but no data
 // ever flows. If the request then dies on the chosen socket, it is retried once
-// over the other address family; main() also retries once on the opposite scheme
-// (https <-> http) for transport failures. A process-wide deadline ends the run
-// no matter what, so a shell caller can never wait on this forever.
+// over the other address family; main() may upgrade http:// to https:// on
+// transport failure, but never downgrades https:// to http://. A process-wide
+// deadline ends the run no matter what, so a shell caller can never wait forever.
 //
 // Usage:  asfetch URL [-o|-O FILE] [-A USER_AGENT] [-H "Key: Value"]... [-T SECONDS]
 //   no -o  -> body is written to stdout
@@ -249,51 +249,64 @@ fn header_value(headers_lower: &str, name: &str) -> Option<String> {
     None
 }
 
-// De-chunk a Transfer-Encoding: chunked body.
-fn dechunk(body: &[u8]) -> Vec<u8> {
+// De-chunk a Transfer-Encoding: chunked body, failing on malformed sizes or truncation.
+fn dechunk(body: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < body.len() {
-        let line_end = match body[i..].windows(2).position(|w| w == b"\r\n") {
-            Some(p) => i + p,
-            None => break,
-        };
+        let line_end = body[i..]
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or_else(|| "truncated chunk header".to_string())?
+            + i;
         let size_str = String::from_utf8_lossy(&body[i..line_end]);
         let size_hex = size_str.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_hex, 16).unwrap_or(0);
+        let size = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| format!("invalid chunk size: {size_hex}"))?;
         i = line_end + 2;
         if size == 0 {
-            break;
+            return Ok(out);
         }
-        if i + size > body.len() {
-            out.extend_from_slice(&body[i..]);
-            break;
+        if body.len().saturating_sub(i) < size + 2 {
+            return Err("truncated chunk body".to_string());
         }
         out.extend_from_slice(&body[i..i + size]);
+        if &body[i + size..i + size + 2] != b"\r\n" {
+            return Err("missing chunk terminator".to_string());
+        }
         i += size + 2; // skip data + trailing CRLF
     }
-    out
+    Err("missing final zero-length chunk".to_string())
 }
 
 // Resolve a redirect Location against the current URL.
 fn redirect_target(cur: &Url, loc: &str) -> Option<String> {
+    let scheme = if cur.https { "https" } else { "http" };
+    let default_port = if cur.https { 443 } else { 80 };
+    let authority = if cur.port == default_port {
+        cur.host.clone()
+    } else {
+        format!("{}:{}", cur.host, cur.port)
+    };
     if loc.starts_with("http://") || loc.starts_with("https://") {
         Some(loc.to_string())
-    } else if let Some(rest) = loc.strip_prefix('/') {
-        let scheme = if cur.https { "https" } else { "http" };
-        Some(format!("{scheme}://{}:{}/{rest}", cur.host, cur.port))
+    } else if loc.starts_with('/') {
+        Some(format!("{scheme}://{authority}{loc}"))
+    } else if !loc.is_empty() && !loc.contains("://") {
+        let base_dir = match cur.path.rsplit_once('/') {
+            Some((dir, _)) => dir,
+            None => "",
+        };
+        Some(format!("{scheme}://{authority}{base_dir}/{loc}"))
     } else {
         None
     }
 }
 
-// Swap a URL's scheme (https <-> http) for the one-shot retry in main(): some
-// networks/devices break one scheme (TLS MITM, a blocked :443, an http-only
-// captive relay) while the other works. Returns None for a scheme-less URL.
-fn swap_scheme(u: &str) -> Option<String> {
-    if let Some(rest) = u.strip_prefix("https://") {
-        Some(format!("http://{rest}"))
-    } else if let Some(rest) = u.strip_prefix("http://") {
+// Upgrade an http:// URL to https:// for the one-shot retry in main().
+// Never downgrade https:// to http://, which would expose downloads to MITM.
+fn upgrade_scheme(u: &str) -> Option<String> {
+    if let Some(rest) = u.strip_prefix("http://") {
         Some(format!("https://{rest}"))
     } else {
         None
@@ -453,6 +466,9 @@ fn fetch_inner(
         if (300..400).contains(&code) {
             if let Some(loc) = header_value(&headers_lower, "location") {
                 if let Some(next) = redirect_target(&url, &loc) {
+                    if url.https && next.starts_with("http://") {
+                        return Err(Fail::Http(format!("HTTP {code} (refusing https->http downgrade)")));
+                    }
                     current = next;
                     progress();
                     continue;
@@ -467,7 +483,20 @@ fn fetch_inner(
         let is_chunked = header_value(&headers_lower, "transfer-encoding")
             .map(|v| v.contains("chunked"))
             .unwrap_or(false);
-        return Ok(if is_chunked { dechunk(&body) } else { body });
+        if is_chunked {
+            return dechunk(&body).map_err(|e| Fail::Transport { used_v4: true, msg: e });
+        }
+        if let Some(cl) = header_value(&headers_lower, "content-length") {
+            if let Ok(expected) = cl.parse::<usize>() {
+                if body.len() < expected {
+                    return Err(Fail::Transport {
+                        used_v4: true,
+                        msg: format!("truncated body: got {} of {} bytes", body.len(), expected),
+                    });
+                }
+            }
+        }
+        return Ok(body);
     }
     Err(Fail::Http("too many redirects".to_string()))
 }
@@ -496,9 +525,10 @@ fn diag(url: &str) {
 }
 
 // Rewrite/append key=value spoof flags in-place across one or more prop files.
-// Usage: asfetch enforce-spoof --kv "k1=v1 k2=v2 ..." file1 [file2 ...]
+// Usage: asfetch enforce-spoof [--set "k=val with spaces"]... [--kv "k1=v1 k2=v2 ..."] file1 [file2 ...]
 fn enforce_spoof(args: &[String]) -> i32 {
     let mut kv_str = String::new();
+    let mut set_pairs: Vec<(String, String)> = Vec::new();
     let mut files: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -509,15 +539,29 @@ fn enforce_spoof(args: &[String]) -> i32 {
                     kv_str = v.clone();
                 }
             }
+            "--set" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    if let Some((k, val)) = v.split_once('=') {
+                        if !k.is_empty() {
+                            set_pairs.push((k.to_string(), val.to_string()));
+                        }
+                    }
+                }
+            }
             s if !s.starts_with('-') => files.push(s.to_string()),
             _ => {}
         }
         i += 1;
     }
-    let pairs: Vec<(&str, &str)> = kv_str
+    let mut pairs: Vec<(&str, &str)> = kv_str
         .split_whitespace()
         .filter_map(|tok| tok.split_once('='))
+        .filter(|(k, _)| !k.is_empty())
         .collect();
+    for (k, v) in &set_pairs {
+        pairs.push((k.as_str(), v.as_str()));
+    }
     if pairs.is_empty() || files.is_empty() {
         return 1;
     }
@@ -559,7 +603,12 @@ fn enforce_spoof(args: &[String]) -> i32 {
                 out.push('\n');
             }
         }
-        if std::fs::write(p, out).is_err() {
+        let tmp_path = format!("{path}.{}.tmp", std::process::id());
+        if std::fs::write(&tmp_path, out).is_err() {
+            return 1;
+        }
+        if std::fs::rename(&tmp_path, p).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
             return 1;
         }
     }
@@ -640,7 +689,10 @@ fn main() {
     // legitimately slow reply (DNS on a bad link can take 20-30 s, a connect race
     // up to 6 s, then T of silence) is never cut short, while a fetch that makes
     // no progress at all is. The hard cap is only a ceiling for a trickle.
-    arm_watchdog(timeout * 2 + 25, timeout * 10 + 120);
+    arm_watchdog(
+        timeout.saturating_mul(2).saturating_add(25),
+        timeout.saturating_mul(10).saturating_add(120),
+    );
 
     let body = match fetch_inner(&url, &ua, &headers, Duration::from_secs(timeout)) {
         Ok(b) => b,
@@ -651,13 +703,11 @@ fn main() {
             exit(1);
         }
         Err(e1) => {
-            // Transport-level failure: retry once on the other scheme, with a
-            // short budget so the retry can never double the caller's wait. A
-            // device that can reach the mirror over http but not https (or
-            // vice-versa) still gets the keybox.
+            // Transport-level failure: allow a one-shot upgrade from http:// to
+            // https://, but never downgrade https:// to plaintext http://.
             let e1 = e1.msg();
             let retry_t = Duration::from_secs(std::cmp::min(timeout, 10));
-            match swap_scheme(&url) {
+            match upgrade_scheme(&url) {
                 Some(alt) => match fetch(&alt, &ua, &headers, retry_t) {
                     Ok(b) => b,
                     Err(e2) => {

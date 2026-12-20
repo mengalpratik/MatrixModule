@@ -64,12 +64,23 @@ scrub_traces() {
   [ "$changed" = 1 ] && log_private "traces scrubbed"
 }
 
-# 3. Periodic scrub daemon
-{
-  while true; do
-    scrub_traces 2>/dev/null
-    sleep 1800  # every 30 min
-  done
-} &
-
-log_private "logcat cleanup initialized"
+# 3. Periodic scrub daemon (singleton guarded by PID file)
+PID_FILE="$LOG_DIR/cleanup.pid"
+_old_pid=""
+[ -f "$PID_FILE" ] && _old_pid=$(cat "$PID_FILE" 2>/dev/null)
+case "$_old_pid" in
+  ''|*[!0-9]*) _old_pid="" ;;
+esac
+if [ -n "$_old_pid" ] && kill -0 "$_old_pid" 2>/dev/null \
+   && tr '\0' ' ' < "/proc/$_old_pid/cmdline" 2>/dev/null | grep -q 'logcat_cleanup\.sh'; then
+  log_private "logcat cleanup loop already running (pid=$_old_pid)"
+else
+  {
+    while true; do
+      scrub_traces 2>/dev/null
+      sleep 1800  # every 30 min
+    done
+  } </dev/null >/dev/null 2>&1 &
+  echo "$!" > "$PID_FILE" 2>/dev/null
+  log_private "logcat cleanup initialized (pid=$!)"
+fi

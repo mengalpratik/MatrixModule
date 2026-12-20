@@ -67,6 +67,7 @@ case "$1" in
             echo "RESULT: ok"
         else
             echo "RESULT: failed (rc=$rc)"
+            exit 1
         fi
         ;;
     *)

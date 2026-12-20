@@ -62,6 +62,18 @@ set_persist persist.sys.pp.finsky                                 false
 getprop 2>/dev/null | grep -E '(pihook|pixelprops)' | sed 's/^\[\(.*\)\]:.*/\1/' | \
 while IFS= read -r prop; do
     [ -z "$prop" ] && continue
+    case "$prop" in
+        persist.sys.pihooks.first_api_level|\
+        persist.sys.pihooks.security_patch|\
+        persist.sys.pihooks.disable.gms_props|\
+        persist.sys.pihooks.disable.gms_key_attestation_block|\
+        persist.sys.pixelprops.gms|\
+        persist.sys.pixelprops.gapps|\
+        persist.sys.pixelprops.google|\
+        persist.sys.pixelprops.pi)
+            continue
+            ;;
+    esac
     resetprop -p --delete "$prop" 2>/dev/null || true
 done
 

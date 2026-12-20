@@ -127,33 +127,32 @@ as_default() {
 # Values are single-line and never quoted; a key that is not in the file is
 # simply unset, so a setting at its default costs no bytes at all.
 _kv_get() {
-    # _kv_get <file> <key> - empty when unset, and always a success status: a
-    # caller running under `set -e` must not die just because a setting has
-    # never been written.
+    # _kv_get <file> <key> - literal prefix match (no regex interpretation),
+    # empty when unset, and always exits 0 for callers running under `set -e`.
     [ -f "$1" ] || return 0
-    sed -n "s/^$2=//p" "$1" 2>/dev/null | head -1
+    awk -v k="$2=" 'index($0, k) == 1 { print substr($0, length(k) + 1); exit }' "$1" 2>/dev/null
     return 0
 }
 
 _kv_set() {
-    # _kv_set <file> <key> <value> - rewritten through a temp file, so a kill
-    # mid-write can never leave a half-line the next boot reads as garbage.
+    # _kv_set <file> <key> <value> - rewritten through a temp file so a kill
+    # mid-write can never leave a half-line. Strips CR/LF to prevent key injection.
     as_init
-    _kvf="$1"; _kvk="$2"; _kvv="$3"
+    _kvf="$1"; _kvk="$2"; _kvv=$(printf '%s' "$3" | tr -d '\r\n')
     [ -f "$_kvf" ] || : > "$_kvf"
-    { grep -v "^$_kvk=" "$_kvf" 2>/dev/null; echo "$_kvk=$_kvv"; } > "$_kvf.$$.new" 2>/dev/null &&
-        mv -f "$_kvf.$$.new" "$_kvf" 2>/dev/null
+    {
+        awk -v k="$_kvk=" 'index($0, k) != 1 { print }' "$_kvf" 2>/dev/null
+        printf '%s=%s\n' "$_kvk" "$_kvv"
+    } > "$_kvf.$$.new" 2>/dev/null && mv -f "$_kvf.$$.new" "$_kvf" 2>/dev/null
     chmod 600 "$_kvf" 2>/dev/null || :
     unset _kvf _kvk _kvv
     return 0
 }
 
 _kv_del() {
-    # _kv_del <file> <key> - dropping the only line in the file leaves grep with
-    # nothing to print, which is exit 1 and not an error here, so the status is
-    # swallowed rather than handed to a caller running under `set -e`.
+    # _kv_del <file> <key> - literal prefix match, always exits 0.
     [ -f "$1" ] || return 0
-    grep -v "^$2=" "$1" 2>/dev/null > "$1.$$.new" || :
+    awk -v k="$2=" 'index($0, k) != 1 { print }' "$1" 2>/dev/null > "$1.$$.new" || :
     mv -f "$1.$$.new" "$1" 2>/dev/null || :
     return 0
 }
@@ -163,7 +162,7 @@ as_get() {
     # as_get <key> [fallback] - the stored value, else the default
     _v=$(_kv_get "$AS_CONF" "$1")
     [ -n "$_v" ] || _v=${2:-$(as_default "$1")}
-    echo "$_v"
+    printf '%s\n' "$_v"
     unset _v
     return 0
 }
@@ -236,14 +235,26 @@ as_int() {
 # config file is meant to be read and edited by hand, so it lists every setting
 # rather than only the ones that differ from the default: install, first boot and
 # a reset each leave a complete file behind. Stored values are kept as they are,
-# and a key the file has never had (a setting a later version adds) shows up at
-# its default.
+# unknown user/future keys are preserved after AS_KEYS, and a key the file has
+# never had shows up at its default.
 as_seed() {
     as_init
-    for _k in $AS_KEYS; do
-        printf '%s=%s
-' "$_k" "$(as_get "$_k")"
-    done > "$AS_CONF.$$.new" 2>/dev/null && mv -f "$AS_CONF.$$.new" "$AS_CONF" 2>/dev/null
+    {
+        for _k in $AS_KEYS; do
+            printf '%s=%s\n' "$_k" "$(as_get "$_k")"
+        done
+        if [ -f "$AS_CONF" ]; then
+            awk -v known=" $(echo $AS_KEYS) " '
+                BEGIN { n = split(known, arr, " "); for (i = 1; i <= n; i++) if (arr[i] != "") K[arr[i]] = 1 }
+                {
+                    eq = index($0, "=")
+                    if (eq <= 1) next
+                    key = substr($0, 1, eq - 1)
+                    if (!(key in K)) print
+                }
+            ' "$AS_CONF" 2>/dev/null
+        fi
+    } > "$AS_CONF.$$.new" 2>/dev/null && mv -f "$AS_CONF.$$.new" "$AS_CONF" 2>/dev/null
     chmod 600 "$AS_CONF" 2>/dev/null || :
     unset _k
     return 0
@@ -255,26 +266,35 @@ st_set() { _kv_set "$AS_STATE" "$1" "$2"; }
 st_del() { _kv_del "$AS_STATE" "$1"; }
 
 # _kv_set_multi <file> <k1> <v1> [<k2> <v2> ...] - set several keys in ONE rewrite
-# of the file (one temp + mv) instead of a read-modify-write per key. Use when a
-# caller sets a batch of keys back to back (e.g. import_pif.sh): one grep + one
-# write for the lot, and as_set_multi reseeds the config just once instead of per
-# key (as_set -> as_seed walks all AS_KEYS, so N sets = N full reseeds).
+# of the file (one temp + mv) instead of a read-modify-write per key.
 _kv_set_multi() {
     as_init
     _kvf="$1"; shift
     [ -f "$_kvf" ] || : > "$_kvf"
-    _pat=""; _add=""
+    _keys=""; _add=""
     while [ "$#" -ge 2 ]; do
-        _pat="${_pat:+$_pat|}^$1="
-        _add="$_add$1=$2
+        _m_k="$1"
+        _m_v=$(printf '%s' "$2" | tr -d '\r\n')
+        _keys="${_keys}${_m_k}
+"
+        _add="${_add}${_m_k}=${_m_v}
 "
         shift 2
     done
-    [ -n "$_pat" ] || return 0
-    { grep -vE "$_pat" "$_kvf" 2>/dev/null; printf '%s' "$_add"; } > "$_kvf.$$.new" 2>/dev/null &&
-        mv -f "$_kvf.$$.new" "$_kvf" 2>/dev/null
+    [ -n "$_keys" ] || return 0
+    {
+        awk -v keys="$_keys" '
+            BEGIN { n = split(keys, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") D[a[i]] = 1 }
+            {
+                eq = index($0, "=")
+                if (eq > 1 && (substr($0, 1, eq - 1) in D)) next
+                print
+            }
+        ' "$_kvf" 2>/dev/null
+        printf '%s' "$_add"
+    } > "$_kvf.$$.new" 2>/dev/null && mv -f "$_kvf.$$.new" "$_kvf" 2>/dev/null
     chmod 600 "$_kvf" 2>/dev/null || :
-    unset _kvf _pat _add
+    unset _kvf _keys _add _m_k _m_v
     return 0
 }
 as_set_multi() { _kv_set_multi "$AS_CONF" "$@"; as_seed; }

@@ -100,10 +100,16 @@ fn xposed_scan() -> i32 {
         }
     }
     if kept.len() != before {
+        let orig_perms = fs::metadata(TARGET_TXT).ok().map(|m| m.permissions());
         let mut new = kept.join("\n");
         new.push('\n');
         if fs::write(TARGET_TMP, new).is_ok() {
-            let _ = fs::rename(TARGET_TMP, TARGET_TXT);
+            if let Some(perms) = orig_perms {
+                let _ = fs::set_permissions(TARGET_TMP, perms);
+            }
+            if fs::rename(TARGET_TMP, TARGET_TXT).is_err() {
+                let _ = fs::remove_file(TARGET_TMP);
+            }
         }
     }
     0

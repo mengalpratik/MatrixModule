@@ -176,9 +176,9 @@ sync_config() {
     _tmp_target="$AS_DIR/.hma_target.$$.tmp"
     _tmp_json="$AS_DIR/.hma_config.$$.tmp"
 
-    # Clean hidden apps list
+    # Clean hidden apps list (valid Android package names only)
     if [ -f "$AS_HIDDEN" ]; then
-        sed 's/[[:space:]]//g' "$AS_HIDDEN" 2>/dev/null | grep -vE '^(#|$)' | sort -u > "$_tmp_hidden"
+        sed 's/[[:space:]]//g' "$AS_HIDDEN" 2>/dev/null | grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' | sort -u > "$_tmp_hidden"
     else
         : > "$_tmp_hidden"
     fi
@@ -191,10 +191,17 @@ sync_config() {
         for b in $DEFAULT_SCOPED_BANKING; do
             [ -n "$b" ] && echo "$b"
         done
-    } | sed 's/[[:space:]]//g' | grep -vE '^(#|$)' | sort -u > "$_tmp_target"
+    } | sed 's/[[:space:]]//g' | grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' | sort -u > "$_tmp_target"
 
-    # Generate HMA JsonConfig
+    # Generate HMA JsonConfig (with JSON string escaping)
     awk '
+    function jesc(s) {
+        gsub(/\\/, "\\\\", s)
+        gsub(/"/, "\\\"", s)
+        gsub(/\r/, "\\r", s)
+        gsub(/\t/, "\\t", s)
+        return s
+    }
     BEGIN {
         h_cnt = 0;
         t_cnt = 0;
@@ -227,7 +234,7 @@ sync_config() {
         print "      \"isWhitelist\": false,";
         printf "      \"appList\": [";
         for (i = 0; i < h_cnt; i++) {
-            printf "%s\"%s\"", (i > 0 ? ", " : ""), hidden[i];
+            printf "%s\"%s\"", (i > 0 ? ", " : ""), jesc(hidden[i]);
         }
         print "]";
         print "    }";
@@ -237,7 +244,7 @@ sync_config() {
         print "  \"scope\": {";
         for (i = 0; i < t_cnt; i++) {
             p = targets[i];
-            print "    \"" p "\": {";
+            print "    \"" jesc(p) "\": {";
             print "      \"useWhitelist\": false,";
             print "      \"excludeSystemApps\": true,";
             print "      \"applyTemplates\": [\"blacklist\"],";
@@ -258,30 +265,34 @@ sync_config() {
 
     if [ -s "$_tmp_json" ]; then
         mv -f "$_tmp_json" "$AS_HMA_CONF" 2>/dev/null
-        chmod 644 "$AS_HMA_CONF" 2>/dev/null || :
+        chmod 640 "$AS_HMA_CONF" 2>/dev/null || :
 
-        # Generate HMA status.json (oss-177 standard: workMode 1 = Active)
-        _status_json='{"version": 177, "workMode": 1}'
-        echo "$_status_json" > "$AS_DIR/status.json" 2>/dev/null || :
-        chmod 644 "$AS_DIR/status.json" 2>/dev/null || :
+        # Do NOT forge status.json (workMode: 1): the HMA Zygisk service writes
+        # the real runtime status itself, so writing a fake online status hides
+        # crashes, sick mode, and unsupported ABIs.
 
-        # Sync to any HMA service directories on device
+        # Sync config.json only into MatrixModule-managed HMA directories
+        # (never overwrite an unrelated standalone HMA installation's config).
+        _synced_any=0
         for d in /data/misc/hide_my_applist_* /data/system/hide_my_applist_*; do
-            if [ -d "$d" ]; then
+            if [ -d "$d" ] && { [ "$d" = "/data/misc/hide_my_applist_alwaysstrong" ] || [ -f "$d/.matrixmodule_managed" ]; }; then
+                chown system:system "$d" 2>/dev/null || :
+                chmod 770 "$d" 2>/dev/null || :
                 cp -f "$AS_HMA_CONF" "$d/config.json" 2>/dev/null || :
-                chmod 666 "$d/config.json" 2>/dev/null || :
-                echo "$_status_json" > "$d/status.json" 2>/dev/null || :
-                chmod 666 "$d/status.json" 2>/dev/null || :
+                chown system:system "$d/config.json" 2>/dev/null || :
+                chmod 660 "$d/config.json" 2>/dev/null || :
+                _synced_any=1
             fi
         done
-        # Ensure default HMA service directory exists
-        if ! ls -d /data/misc/hide_my_applist_* >/dev/null 2>&1; then
+        # Ensure default MatrixModule HMA service directory exists
+        if [ "$_synced_any" = "0" ]; then
             mkdir -p /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
-            chmod 777 /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
+            touch /data/misc/hide_my_applist_alwaysstrong/.matrixmodule_managed 2>/dev/null || :
+            chown system:system /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
+            chmod 770 /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
             cp -f "$AS_HMA_CONF" /data/misc/hide_my_applist_alwaysstrong/config.json 2>/dev/null || :
-            chmod 666 /data/misc/hide_my_applist_alwaysstrong/config.json 2>/dev/null || :
-            echo "$_status_json" > /data/misc/hide_my_applist_alwaysstrong/status.json 2>/dev/null || :
-            chmod 666 /data/misc/hide_my_applist_alwaysstrong/status.json 2>/dev/null || :
+            chown system:system /data/misc/hide_my_applist_alwaysstrong/config.json 2>/dev/null || :
+            chmod 660 /data/misc/hide_my_applist_alwaysstrong/config.json 2>/dev/null || :
         fi
     else
         rm -f "$_tmp_json" 2>/dev/null || :
@@ -296,17 +307,25 @@ isolate_mounts() {
     target_file="${1:-$TGT}"
     [ -f "$target_file" ] || return 0
 
-    _targets=$(sed 's/[[:space:]]//g' "$target_file" 2>/dev/null | grep -vE '^(#|\[|$)' | sed 's/[!?]*$//' | sort -u)
+    _targets=$(sed 's/[[:space:]]//g' "$target_file" 2>/dev/null | grep -vE '^(#|\[|$)' | sed 's/[!?]*$//' | grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' | sort -u)
     [ -n "$_targets" ] || return 0
+
+    # Refuse to run unless we can prove each target process has its own mount
+    # namespace distinct from PID 1 — unmounting /data/adb in the global mount
+    # namespace would break root and all modules system-wide.
+    _init_ns=$(readlink /proc/1/ns/mnt 2>/dev/null)
+    [ -n "$_init_ns" ] || return 0
 
     _root_mounts="/data/adb /data/adb/modules /data/adb/modules_update /debug_ramdisk /sbin"
 
     for pkg in $_targets; do
         for pid in $(pidof "$pkg" 2>/dev/null); do
             [ -d "/proc/$pid" ] || continue
+            _pid_ns=$(readlink "/proc/$pid/ns/mnt" 2>/dev/null)
+            [ -n "$_pid_ns" ] && [ "$_pid_ns" != "$_init_ns" ] || continue
             if grep -qE "(/data/adb|/debug_ramdisk|magisk|kernelsu|apatch)" "/proc/$pid/mountinfo" 2>/dev/null; then
                 for mnt in $_root_mounts; do
-                    if grep -q " $mnt " "/proc/$pid/mountinfo" 2>/dev/null; then
+                    if awk -v m="$mnt" '$5==m {found=1; exit} END {exit !found}' "/proc/$pid/mountinfo" 2>/dev/null; then
                         nsenter -t "$pid" -m -- umount -l "$mnt" 2>/dev/null || :
                     fi
                 done
@@ -336,6 +355,10 @@ case "$1" in
     toggle_hidden|toggle)
         pkg="$2"
         [ -n "$pkg" ] || exit 0
+        if ! printf '%s\n' "$pkg" | grep -qE '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$'; then
+            echo "Invalid package name: $pkg" >&2
+            exit 1
+        fi
         mkdir -p "$AS_DIR" 2>/dev/null || :
         [ -f "$AS_HIDDEN" ] || init_defaults
         if grep -qxF "$pkg" "$AS_HIDDEN" 2>/dev/null; then
@@ -348,7 +371,7 @@ case "$1" in
         ;;
     set_hidden|set)
         mkdir -p "$AS_DIR" 2>/dev/null || :
-        cat > "$AS_HIDDEN.tmp"
+        grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' > "$AS_HIDDEN.tmp" || :
         mv -f "$AS_HIDDEN.tmp" "$AS_HIDDEN" 2>/dev/null || :
         sync_config "$2"
         ;;

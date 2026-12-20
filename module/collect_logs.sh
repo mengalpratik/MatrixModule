@@ -25,7 +25,7 @@ MODDIR=$(cd "${0%/*}" 2>/dev/null && pwd)
 [ -f "$MODDIR/module.prop" ] || MODDIR=/data/adb/modules/tricky_store
 CFG=/data/adb/tricky_store
 [ -f "$MODDIR/as_store.sh" ] && . "$MODDIR/as_store.sh"
-KEY_HOST="${KEYBOX_BASE_URL:-http://evoker.qzz.io}"
+KEY_HOST="${KEYBOX_BASE_URL:-https://evoker.qzz.io}"
 
 # Timestamped filename so repeated collections don't overwrite each other. If
 # date is somehow unavailable, fall back to a fixed name. /sdcard can be
@@ -301,12 +301,16 @@ fi
 # actual keybox fetch, one attempt per engine, with timing - shows which
 # downloader works on this ROM and how long it takes. Each downloader's -T is
 # an IDLE timeout, so the outer cap is what keeps a dead route from hanging us.
-NT="/data/adb/modules/tricky_store/temp/netcheck"
-mkdir -p "$NT"; trap 'rm -rf /data/adb/modules/tricky_store/temp/netcheck' EXIT INT TERM
+if command -v as_tmp >/dev/null 2>&1; then
+    NT=$(as_tmp "netcheck.$$")
+else
+    NT="${TMPDIR:-$MODDIR/temp}/netcheck.$$"
+fi
+mkdir -p "$NT"; trap 'rm -rf "$NT"' EXIT INT TERM
 test_engine() {
     _name="$1"; shift
     _t0=$(date +%s 2>/dev/null)
-    rm -f /data/adb/modules/tricky_store/temp/netcheck/out
+    rm -f "$NT/out"
     bounded 8 "$@" >/dev/null 2>&1
     _t1=$(date +%s 2>/dev/null)
     if [ -s "$NT/out" ]; then
@@ -324,7 +328,7 @@ esac
 command -v curl >/dev/null 2>&1 && test_engine "curl       " curl -fsSL --connect-timeout 5 --max-time 8 -o "$NT/out" "$KURL"
 command -v wget >/dev/null 2>&1 && test_engine "wget       " wget -q -T 5 -O "$NT/out" "$KURL"
 echo "last-good engine (cached): $(st_get kb_engine || echo none)"
-rm -rf /data/adb/modules/tricky_store/temp/netcheck; trap - EXIT INT TERM
+rm -rf "$NT"; trap - EXIT INT TERM
 
 sec "Module logs on disk"
 # logcat_cleanup.sh silences our own logcat tags at the source

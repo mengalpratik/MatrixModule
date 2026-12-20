@@ -34,7 +34,7 @@ command -v cargo-ndk >/dev/null 2>&1 || {
 # binaries can't leak the build machine's username / home dir into a public
 # release (otherwise /home/<user>/.cargo/... strings end up in .rodata).
 CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME}=/cargo --remap-path-prefix=${SRC}=/src --remap-path-prefix=${HOME}=/build"
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME}=/cargo --remap-path-prefix=${SRC}=/src --remap-path-prefix=${HOME}=/build -C link-arg=-Wl,-z,max-page-size=16384"
 
 echo "==> cross-compiling aswatcher (4 ABIs, API $MIN_API)"
 ( cd "$SRC" && cargo ndk \

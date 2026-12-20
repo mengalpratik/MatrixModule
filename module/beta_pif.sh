@@ -41,25 +41,34 @@ for bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/bu
 done
 
 # Hard wall-clock cap so a stuck download can't hang the WebUI's root call.
-TO=""
-if timeout -k 1 5 true >/dev/null 2>&1; then TO="timeout -k 3"
-elif timeout 5 true >/dev/null 2>&1; then TO="timeout"
-elif [ -n "$BB" ] && "$BB" timeout -k 1 5 true >/dev/null 2>&1; then TO="$BB timeout -k 3"
-elif [ -n "$BB" ] && "$BB" timeout 5 true >/dev/null 2>&1; then TO="$BB timeout"
+TO_KIND="none"
+if timeout -k 1 5 true >/dev/null 2>&1; then TO_KIND="timeout_k"
+elif timeout 5 true >/dev/null 2>&1; then TO_KIND="timeout"
+elif [ -n "$BB" ] && "$BB" timeout -k 1 5 true >/dev/null 2>&1; then TO_KIND="bb_timeout_k"
+elif [ -n "$BB" ] && "$BB" timeout 5 true >/dev/null 2>&1; then TO_KIND="bb_timeout"
 fi
-bounded() { _b="$1"; shift; if [ -n "$TO" ]; then $TO "$_b" "$@"; else "$@"; fi; }
+bounded() {
+    _b="$1"; shift
+    case "$TO_KIND" in
+        timeout_k)    timeout -k 3 "$_b" "$@" ;;
+        timeout)      timeout "$_b" "$@" ;;
+        bb_timeout_k) "$BB" timeout -k 3 "$_b" "$@" ;;
+        bb_timeout)   "$BB" timeout "$_b" "$@" ;;
+        *)            "$@" ;;
+    esac
+}
 
 dl_out() {
-    if [ -n "$ASFETCH" ]; then bounded 60 $ASFETCH -T 20 "$1" 2>/dev/null && return 0; fi
-    if [ -n "$BB" ]; then bounded 60 $BB wget -q -T 20 -O - "$1" 2>/dev/null && return 0; fi
+    if [ -n "$ASFETCH" ]; then bounded 60 "$ASFETCH" -T 20 "$1" 2>/dev/null && return 0; fi
+    if [ -n "$BB" ]; then bounded 60 "$BB" wget -q -T 20 -O - "$1" 2>/dev/null && return 0; fi
     if command -v curl >/dev/null 2>&1; then bounded 60 curl -fsSL --connect-timeout 15 --max-time 55 "$1" 2>/dev/null && return 0; fi
     if command -v wget >/dev/null 2>&1; then bounded 60 wget -q -T 20 -O - "$1" 2>/dev/null && return 0; fi
     return 1
 }
 dl_to() {
     _o="$1"; _u="$2"
-    if [ -n "$ASFETCH" ]; then bounded 90 $ASFETCH -T 30 -o "$_o" "$_u" 2>/dev/null; [ -s "$_o" ] && return 0; fi
-    if [ -n "$BB" ]; then bounded 90 $BB wget -q -T 30 -O "$_o" "$_u" 2>/dev/null; [ -s "$_o" ] && return 0; fi
+    if [ -n "$ASFETCH" ]; then bounded 90 "$ASFETCH" -T 30 -o "$_o" "$_u" 2>/dev/null; [ -s "$_o" ] && return 0; fi
+    if [ -n "$BB" ]; then bounded 90 "$BB" wget -q -T 30 -O "$_o" "$_u" 2>/dev/null; [ -s "$_o" ] && return 0; fi
     if command -v curl >/dev/null 2>&1; then bounded 90 curl -fsSL --connect-timeout 15 --max-time 85 -o "$_o" "$_u" 2>/dev/null; [ -s "$_o" ] && return 0; fi
     if command -v wget >/dev/null 2>&1; then bounded 90 wget -q -T 30 -O "$_o" "$_u" 2>/dev/null; [ -s "$_o" ] && return 0; fi
     return 1
@@ -69,7 +78,8 @@ case "${1:-}" in
     list)
         # GitHub contents API -> one codename per line. The names are the only
         # field we need, so pull them without a JSON parser.
-        dl_out "$API" 2>/dev/null | tr ',' '\n' \
+        _raw=$(dl_out "$API" 2>/dev/null) || { echo "ERR: offline" >&2; exit 1; }
+        printf '%s\n' "$_raw" | tr ',' '\n' \
             | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_]*\)\.pif\.prop".*/\1/p'
         ;;
     get)

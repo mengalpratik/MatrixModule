@@ -58,8 +58,9 @@ SECURITY_PATCH=""
 SPOOF_BUILD=""
 SPOOF_PROPS=""
 
+_CR=$(printf '\r')
 while IFS='=' read -r key val; do
-  val="${val%%$'\r'}"
+  val="${val%$_CR}"
   case "$key" in
     FINGERPRINT)     FINGERPRINT="$val" ;;
     PRODUCT)         PRODUCT="$val" ;;
@@ -261,20 +262,22 @@ if [ -n "$FINGERPRINT" ]; then
     done
   fi
 
-  # Strict Security Property Locking (Yurikey & Integrity-Box pattern)
-  set_prop ro.debuggable 0
-  set_prop ro.force.debuggable 0
-  set_prop ro.secure 1
-  set_prop ro.adb.secure 1
-  set_prop sys.oem_unlock_allowed 0
-  set_prop ro.boot.vbmeta.device_state locked
-  set_prop vendor.boot.vbmeta.device_state locked
-  set_prop ro.boot.verifiedbootstate green
-  set_prop vendor.boot.verifiedbootstate green
-  set_prop ro.boot.flash.locked 1
-  set_prop ro.secureboot.lockstate locked
-  set_prop ro.boot.veritymode enforcing
-  set_prop vendor.boot.veritymode enforcing
+  # Strict Security Property Locking (only while at least one spoof flag is active)
+  if is_flag_on "$SPOOF_BUILD" || is_flag_on "$SPOOF_PROPS"; then
+    set_prop ro.debuggable 0
+    set_prop ro.force.debuggable 0
+    set_prop ro.secure 1
+    set_prop ro.adb.secure 1
+    set_prop sys.oem_unlock_allowed 0
+    set_prop ro.boot.vbmeta.device_state locked
+    set_prop vendor.boot.vbmeta.device_state locked
+    set_prop ro.boot.verifiedbootstate green
+    set_prop vendor.boot.verifiedbootstate green
+    set_prop ro.boot.flash.locked 1
+    set_prop ro.secureboot.lockstate locked
+    set_prop ro.boot.veritymode enforcing
+    set_prop vendor.boot.veritymode enforcing
+  fi
 fi
 
 log "prop unification complete"

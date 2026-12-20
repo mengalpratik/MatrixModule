@@ -16,15 +16,27 @@
 pr_dot() {
     _raw=$(printf '%s' "$1" | tr -cd '0-9')
     case ${#_raw} in
-        8) printf '%s-%s-%s' \
-               "$(printf '%s' "$_raw" | cut -c1-4)" \
-               "$(printf '%s' "$_raw" | cut -c5-6)" \
-               "$(printf '%s' "$_raw" | cut -c7-8)" ;;
-        6) printf '%s-%s-05' \
-               "$(printf '%s' "$_raw" | cut -c1-4)" \
-               "$(printf '%s' "$_raw" | cut -c5-6)" ;;
+        8)
+            _yy=$(printf '%s' "$_raw" | cut -c1-4)
+            _mm=$(printf '%s' "$_raw" | cut -c5-6)
+            _dd=$(printf '%s' "$_raw" | cut -c7-8)
+            ;;
+        6)
+            _yy=$(printf '%s' "$_raw" | cut -c1-4)
+            _mm=$(printf '%s' "$_raw" | cut -c5-6)
+            _dd="05"
+            ;;
         *) return 0 ;;
     esac
+    [ "$_yy" -ge 1970 ] && [ "$_yy" -le 2099 ] || return 0
+    [ "$_mm" -ge 1 ] && [ "$_mm" -le 12 ] || return 0
+    case "$_mm" in
+        02) _max=29 ;;
+        04|06|09|11) _max=30 ;;
+        *) _max=31 ;;
+    esac
+    [ "$_dd" -ge 1 ] && [ "$_dd" -le "$_max" ] || return 0
+    printf '%s-%s-%s' "$_yy" "$_mm" "$_dd"
 }
 
 # Per-partition value: a valid manual override ($1) wins; otherwise the auto
