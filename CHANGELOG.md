@@ -1,5 +1,21 @@
 # MatrixModule changelog
 
+## v1.0.3
+
+
+- Fixed 12 comment-swallowed shell lines across installer, boot, Action, keybox, PIF, and Lite sync scripts (including HMA deployment in customize.sh).
+- Hardened HMA isolation: mount-namespace guard in hma_sync.sh, removed fake status.json write, added package validation and JSON escaping, scoped managed directories with 770/660 permissions, and targeted uninstall cleanup.
+- Security & HTTPS hardening: blocked HTTPS->HTTP downgrade in asfetch, removed --no-check-certificate from common_func.sh and pif_native_fetch.sh, switched default Evoker probe URL to HTTPS, and replaced broad pkill -9 -f calls with targeted /proc/<pid>/cmdline matching.
+- Reliability fixes across as_store.sh, prop_unify.sh, patch_resolve.sh, widevine_l1.sh, teesim.sh, import_pif.sh, hma_update.sh, keybox_fetch.sh, action.sh, beta_pif.sh, collect_logs.sh, logcat_cleanup.sh, and fork/inject engine.sh.
+- Rebuilt all committed asfetch and aswatcher native prebuilts via CI (NDK r27c) with 16KB ELF segment alignment (0x4000), release overflow checks, strict HTTP parsing, repeatable --set in enforce-spoof, and permissions-preserving xposed_scan.
+- WebUI updates: Pixel 11 BETA_MODELS, safer pifClear/kbProvPills/pifPoll flows, cmdline-verified daemon health check, missing English i18n keys, unified _lastS cache, and updated UPI ID (pratikmengal@ptaxis) with new QR code.
+- Verified live on Android 16 (KernelSU-Next, fork + tee).
+
+**Bundled in every build of this release**
+- Play Integrity: PlayIntegrityFork `v19` (Fork builds) · PlayIntegrityFix inject-s `v4.9-inject-s` (inject builds)
+- Keystore: TEESimulator-RS `v6.0.1-307`
+- Not sure which file to grab? See **Which build to download** in the README.
+
 ## v1.0.1
 
 Maintenance and stability release introducing keybox provider controls, SELinux enforcement for the headless hiding engine, and packaging reliability improvements.
