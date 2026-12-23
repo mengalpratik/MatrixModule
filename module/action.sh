@@ -62,7 +62,7 @@ VER=$(grep -m1 '^version=' "$MODPATH/module.prop" 2>/dev/null | cut -d= -f2-)
 # A non-release build carries its tag in module.prop - v1.0.4 (74-abc1234-nightly)
 # - which the manager, the WebUI and a collected log all show. This header is
 # three lines on a phone screen, so it keeps the plain version.
-VER=${VER%% (*}
+VER=${VER%%" ("*}
 
 row() { echo "    $1   $2"; }
 diag() { echo "  [+] $1"; }
@@ -117,7 +117,8 @@ else
     echo "  engine.sh missing - broken install, reflash the module"; exit 1
 fi
 
-# Headerecho ""
+# Header
+echo ""
 echo "  $LINE"
 row "" "MatrixModule  ${VER}"
 echo "  $LINE"
@@ -162,7 +163,7 @@ elif [ -x "$MODPATH/keybox_fetch.sh" ]; then
     net_ok() {
         bounded 4 ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 && return 0
         bounded 4 ping -c1 -W2 8.8.8.8 >/dev/null 2>&1 && return 0
-        _h=$(echo "${KEYBOX_BASE_URL:-http://evoker.qzz.io}" | sed -e 's#^[a-z]*://##' -e 's#/.*##' -e 's#:.*##')
+        _h=$(echo "${KEYBOX_BASE_URL:-https://evoker.qzz.io}" | sed -e 's#^[a-z]*://##' -e 's#/.*##' -e 's#:.*##')
         if [ -n "$BB" ]; then
             bounded 5 "$BB" nslookup "$_h" >/dev/null 2>&1 && return 0
             bounded 5 "$BB" nslookup github.com >/dev/null 2>&1 && return 0
@@ -197,17 +198,19 @@ KB_SRC=$(st_get kb_source 2>/dev/null)
 if as_on custom_keybox; then
     KB_SRC="Custom"
 fi
+KB_REV=$(st_get kb_revoked 2>/dev/null)
 if [ -s "$CONFIG_DIR/keybox.xml" ] && head -c 4096 "$CONFIG_DIR/keybox.xml" | grep -q "Keybox"; then
-    if [ "$KB_PROV" != "auto" ]; then
-        diag "Keybox: Valid (Source: $KB_SRC | Provider: $KB_PROV)"
-    else
-        diag "Keybox: Valid (Source: $KB_SRC)"
-    fi
-    KB_REV=$(st_get kb_revoked 2>/dev/null)
+    _kb_meta="Source: $KB_SRC"
+    [ "$KB_PROV" != "auto" ] && _kb_meta="$_kb_meta | Provider: $KB_PROV"
     if [ "$KB_REV" = "0" ]; then
+        diag "Keybox: Valid ($_kb_meta)"
         diag "Attestation Status: Not Revoked by Google"
     elif [ "$KB_REV" = "1" ]; then
+        row "[!]" "Keybox: Revoked ($_kb_meta)"
         row "[!]" "Attestation Status: Revoked by Google"
+    else
+        row "[*]" "Keybox: Unverified ($_kb_meta)"
+        row "[*]" "Attestation Status: Offline / Pending Verification"
     fi
 else
     row "[!]" "Keybox Status: Invalid / Missing"
@@ -392,7 +395,13 @@ sleep 1
 
 # Integrity Verdict check
 if [ -s "$CONFIG_DIR/keybox.xml" ] && head -c 4096 "$CONFIG_DIR/keybox.xml" | grep -q "Keybox"; then
-    diag "Integrity Verdict: STRONG Ready"
+    if [ "$KB_REV" = "0" ]; then
+        diag "Integrity Verdict: STRONG Ready"
+    elif [ "$KB_REV" = "1" ]; then
+        row "[!]" "Integrity Verdict: DEVICE/BASIC (Keybox Revoked)"
+    else
+        row "[*]" "Integrity Verdict: Pending Verification (Connect & Refresh)"
+    fi
 else
     diag "Integrity Verdict: DEVICE Ready"
 fi
@@ -415,7 +424,8 @@ if [ -x "$MODPATH/status_fetch.sh" ]; then
     bounded 150 sh "$MODPATH/status_fetch.sh" manual >/dev/null 2>&1
 fi
 
-# Doneecho "  $LINE"
+# Done
+echo "  $LINE"
 row "[+]" "done"
 echo "  $LINE"
 row "" "Pratik Mengal"

@@ -142,25 +142,31 @@ engine_enforce_spoof() {
     # fallback below on the prop files this module writes; on a file with no final
     # newline it is actually safer (sed's append would glue onto the last line).
     _af=$(_engine_asfetch 2>/dev/null)
-    if [ -n "$_af" ] && "$_af" enforce-spoof --kv "$_kvs" $(engine_pif_targets) 2>/dev/null; then
-        for _f in $(engine_pif_targets); do [ -f "$_f" ] && chmod 644 "$_f" 2>/dev/null; done
+    if [ -n "$_af" ] && "$_af" enforce-spoof --kv "$_kvs" \
+        "$MODPATH/pif.prop" "$CONFIG_DIR/pif.prop" 2>/dev/null; then
+        for _f in "$MODPATH/pif.prop" "$CONFIG_DIR/pif.prop"; do
+            [ -f "$_f" ] && chmod 644 "$_f" 2>/dev/null
+        done
         return 0
     fi
     # Shell fallback (no prebuilt for this ABI, or the native call failed): ONE sed
     # pass per file (one -e per key) instead of a grep+sed per key, then append any
-    # key the file lacked (one grep per file + a spawn-free check). Idempotent, so
+    # key the file lacked (one grep per file + exact token check). Idempotent, so
     # re-running after a partial native pass is harmless.
-    _sed=${SED_I:-sed -i}
-    _script=""
+    set --
     for _kv in $_kvs; do
-        _script="$_script -e s|^${_kv%=*}=.*|${_kv%=*}=${_kv#*=}|"
+        set -- "$@" -e "s|^${_kv%=*}=.*|${_kv%=*}=${_kv#*=}|"
     done
-    for _f in $(engine_pif_targets); do
+    for _f in "$MODPATH/pif.prop" "$CONFIG_DIR/pif.prop"; do
         [ -f "$_f" ] || continue
-        $_sed $_script "$_f"
-        _have=$(grep -oE '^[A-Za-z][A-Za-z0-9_]*=' "$_f" 2>/dev/null | tr -d '\n')
+        if [ -n "${SED_I:-}" ]; then
+            $SED_I "$@" "$_f"
+        else
+            sed -i "$@" "$_f"
+        fi
+        _have=" $(grep -oE '^[A-Za-z][A-Za-z0-9_]*=' "$_f" 2>/dev/null | tr '\n' ' ') "
         for _kv in $_kvs; do
-            case "$_have" in *"${_kv%=*}="*) ;; *) echo "$_kv" >> "$_f" ;; esac
+            case "$_have" in *" ${_kv%=*}="*) ;; *) echo "$_kv" >> "$_f" ;; esac
         done
         chmod 644 "$_f" 2>/dev/null
     done

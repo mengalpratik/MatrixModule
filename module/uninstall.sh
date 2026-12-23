@@ -10,9 +10,22 @@ for proc in TEESimulator supervisor daemon TrickyStoreOSS; do
         kill -9 "$pid" 2>/dev/null
     done
 done
-pkill -9 -f TEESimulator 2>/dev/null || true
-pkill -9 -f org.matrix.TEESimulator 2>/dev/null || true
-pkill -9 -f io.github.beakthoven.TrickyStoreOSS 2>/dev/null || true
+for _pdir in /proc/[0-9]*; do
+    _pid=${_pdir##*/}
+    [ "$_pid" = "$$" ] || [ "$_pid" = "$PPID" ] && continue
+    [ -r "$_pdir/cmdline" ] || continue
+    _cmd=$({ tr '\0' ' ' < "$_pdir/cmdline"; } 2>/dev/null) || continue
+    _arg0=${_cmd%% *}
+    case "${_arg0##*/}" in
+        TEESimulator|TrickyStoreOSS|app_process|app_process64|app_process32)
+            case "$_cmd" in
+                *org.matrix.TEESimulator*|*io.github.beakthoven.TrickyStoreOSS*|*"/TEESimulator "*|*"/TEESimulator"|TEESimulator|"TEESimulator "*)
+                    kill -9 "$_pid" 2>/dev/null || :
+                    ;;
+            esac
+            ;;
+    esac
+done
 
 # Kill GMS + Vending so they reload without our hooks
 if [ -f "$MODDIR/as_store.sh" ]; then
@@ -37,7 +50,12 @@ fi
 rm -rf /data/adb/tricky_store/alwaysstrong
 rm -rf /data/adb/modules/tricky_store/temp 2>/dev/null
 rm -rf /data/adb/modules/matrixmodule_hiding_engine /data/adb/modules/hma_oss_zygisk 2>/dev/null || :
-rm -rf /data/misc/hide_my_applist_* 2>/dev/null || :
+rm -rf /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
+for _hmd in /data/misc/hide_my_applist_*; do
+    if [ -d "$_hmd" ] && [ -f "$_hmd/.matrixmodule_managed" ]; then
+        rm -rf "$_hmd" 2>/dev/null || :
+    fi
+done
 rm -f /data/adb/boot-completed.d/hmaoss.sh 2>/dev/null || :
 
 

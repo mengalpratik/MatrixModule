@@ -150,8 +150,25 @@ decode_megatron() {
     elif [ -x /system/bin/xxd ]; then
         /system/bin/xxd -r -p < "$_m_cur" > "$_m_hex" 2>/dev/null || { rm -f "${_m_pfx}"_* 2>/dev/null; return 1; }
     else
-        rm -f "${_m_pfx}"_* 2>/dev/null
-        return 1
+        tr -d ' \t\r\n' < "$_m_cur" | awk '
+            function hv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+            { s = s $0 }
+            END {
+                if (length(s) == 0 || (length(s) % 2) != 0) exit 1
+                out = ""; cnt = 0
+                for (i = 1; i <= length(s); i += 2) {
+                    hi = hv(substr(s, i, 1)); lo = hv(substr(s, i + 1, 1))
+                    if (hi < 0 || lo < 0) exit 1
+                    out = out sprintf("\\%03o", hi * 16 + lo)
+                    cnt++
+                    if (cnt == 64) { print out; out = ""; cnt = 0 }
+                }
+                if (cnt > 0) print out
+            }' | while IFS= read -r _oct; do
+                # shellcheck disable=SC2059
+                printf "$_oct"
+            done > "$_m_hex" 2>/dev/null
+        [ -s "$_m_hex" ] || { rm -f "${_m_pfx}"_* 2>/dev/null; return 1; }
     fi
     rm -f "$_m_cur" 2>/dev/null
     tr 'A-Za-z' 'N-ZA-Mn-za-m' < "$_m_hex" > "$_m_out" 2>/dev/null || { rm -f "${_m_pfx}"_* 2>/dev/null; return 1; }
@@ -257,7 +274,15 @@ check_google_revocation() {
     _rev_f="$2"
     [ -z "$_ser" ] && return 2
     [ -s "$_rev_f" ] || return 2
-    if grep -qi "\"$_ser\"" "$_rev_f" 2>/dev/null; then
+    _ser_lc=$(printf '%s' "$_ser" | tr 'A-F' 'a-f')
+    if awk -v ser="$_ser_lc" '
+        { s = s $0 }
+        END {
+            ls = tolower(s)
+            gsub(/[ \t\r\n]+/, "", ls)
+            pat = "\"" ser "\":\\{[^}]*\"status\":\"revoked\""
+            exit (ls ~ pat ? 0 : 1)
+        }' "$_rev_f" 2>/dev/null; then
         return 0 # REVOKED
     fi
     return 1 # NOT REVOKED
@@ -436,9 +461,25 @@ try_fetch() {
             _sp_url=""
             _sp_label="Specter"
             if download_url "$TMP/catalog.json" "$SPECTER_CATALOG_URL"; then
-                _w_src=$(grep -o '"working":{[^}]*"source":"[^"]*"' "$TMP/catalog.json" | sed 's/.*"source":"\([^"]*\)".*/\1/')
-                _w_ver=$(grep -o '"working":{[^}]*"version":"[^"]*"' "$TMP/catalog.json" | sed 's/.*"version":"\([^"]*\)".*/\1/')
-                if [ -n "$_w_src" ] && [ -n "$_w_ver" ]; then
+                _sp_pair=$(awk '
+                    { s = s $0 }
+                    END {
+                        gsub(/[ \t\r\n]+/, "", s)
+                        if (match(s, /"working":\{[^}]*\}/)) {
+                            w = substr(s, RSTART, RLENGTH)
+                            src = ""; ver = ""
+                            if (match(w, /"source":"[^"]*"/)) {
+                                src = substr(w, RSTART + 10, RLENGTH - 11)
+                            }
+                            if (match(w, /"version":"[^"]*"/)) {
+                                ver = substr(w, RSTART + 11, RLENGTH - 12)
+                            }
+                            if (src != "" && ver != "") print src "\t" ver
+                        }
+                    }' "$TMP/catalog.json" 2>/dev/null)
+                _w_src=${_sp_pair%%	*}
+                _w_ver=${_sp_pair#*	}
+                if [ -n "$_sp_pair" ] && [ -n "$_w_src" ] && [ -n "$_w_ver" ] && [ "$_w_ver" != "$_sp_pair" ]; then
                     _sp_url="$SPECTER_KEY_BASE/$_w_src/$_w_ver"
                     _sp_label="Specter ($_w_src/$_w_ver)"
                 fi
@@ -481,9 +522,25 @@ try_fetch() {
 
             # 2. Try Specter Catalog working entry
             if download_url "$TMP/catalog.json" "$SPECTER_CATALOG_URL"; then
-                _w_src=$(grep -o '"working":{[^}]*"source":"[^"]*"' "$TMP/catalog.json" | sed 's/.*"source":"\([^"]*\)".*/\1/')
-                _w_ver=$(grep -o '"working":{[^}]*"version":"[^"]*"' "$TMP/catalog.json" | sed 's/.*"version":"\([^"]*\)".*/\1/')
-                if [ -n "$_w_src" ] && [ -n "$_w_ver" ]; then
+                _sp_pair=$(awk '
+                    { s = s $0 }
+                    END {
+                        gsub(/[ \t\r\n]+/, "", s)
+                        if (match(s, /"working":\{[^}]*\}/)) {
+                            w = substr(s, RSTART, RLENGTH)
+                            src = ""; ver = ""
+                            if (match(w, /"source":"[^"]*"/)) {
+                                src = substr(w, RSTART + 10, RLENGTH - 11)
+                            }
+                            if (match(w, /"version":"[^"]*"/)) {
+                                ver = substr(w, RSTART + 11, RLENGTH - 12)
+                            }
+                            if (src != "" && ver != "") print src "\t" ver
+                        }
+                    }' "$TMP/catalog.json" 2>/dev/null)
+                _w_src=${_sp_pair%%	*}
+                _w_ver=${_sp_pair#*	}
+                if [ -n "$_sp_pair" ] && [ -n "$_w_src" ] && [ -n "$_w_ver" ] && [ "$_w_ver" != "$_sp_pair" ]; then
                     if try_candidate "Specter ($_w_src/$_w_ver)" "$SPECTER_KEY_BASE/$_w_src/$_w_ver" "$_o" "$REV_FILE"; then
                         return 0
                     fi
@@ -522,7 +579,8 @@ try_fetch() {
     esac
 }
 
-# Fetch Executionmkdir -p "$CONFIG_DIR"
+# Fetch Execution
+mkdir -p "$CONFIG_DIR"
 TMP=$(as_tmp "keybox.$$")
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT

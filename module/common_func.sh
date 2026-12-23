@@ -58,13 +58,25 @@ resetprop_hexpatch() {
     local NAMEOFFSET
     NAMEOFFSET=$(echo $(strings -t d "$PROPFILE" | grep "$NAME") | cut -d\  -f1)
 
-    local NEWHEX="$(printf '%02x' "$NEWLEN")$(printf "$NEWVALUE" | od -A n -t x1 -v | tr -d ' \n')$(printf "%$((92-NEWLEN))s" | sed 's/ /00/g')"
+    local NEWHEX
+    NEWHEX="$(printf '%02x' "$NEWLEN")$(printf '%s' "$NEWVALUE" | od -A n -t x1 -v | tr -d ' \n')$(printf "%$((92-NEWLEN))s" | sed 's/ /00/g')"
 
-    printf "Patch '$NAME' to '$NEWVALUE' in '$PROPFILE' @ 0x%08x -> \n[0000??$NEWHEX]\n" $((NAMEOFFSET-96))
+    printf "Patch '%s' to '%s' in '%s' @ 0x%08x -> \n[0000??%s]\n" "$NAME" "$NEWVALUE" "$PROPFILE" $((NAMEOFFSET-96)) "$NEWHEX"
 
-    echo -ne "\x00\x00" \
+    printf '\000\000' \
         | dd obs=1 count=2 seek=$((NAMEOFFSET-96)) conv=notrunc of="$PROPFILE"
-    echo -ne "$(printf "$NEWHEX" | sed -e 's/.\{2\}/&\\x/g' -e 's/^/\\x/' -e 's/\\x$//')" \
+    local _NEWOCT
+    _NEWOCT=$(printf '%s' "$NEWHEX" | awk '
+        function hv(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+        {
+            for (i = 1; i + 1 <= length($0); i += 2) {
+                hi = hv(substr($0, i, 1))
+                lo = hv(substr($0, i + 1, 1))
+                if (hi >= 0 && lo >= 0) printf "\\%03o", hi * 16 + lo
+            }
+        }')
+    # shellcheck disable=SC2059
+    printf "$_NEWOCT" \
         | dd obs=1 count=93 seek=$((NAMEOFFSET-93)) conv=notrunc of="$PROPFILE"
 }
 
@@ -119,7 +131,7 @@ download_fail() {
     exit 1
 }
 
-download() { busybox wget -T 10 --no-check-certificate -qO - "$1" > "$2" || download_fail "$1"; }
+download() { busybox wget -T 10 -qO - "$1" > "$2" || download_fail "$1"; }
 if command -v curl > /dev/null 2>&1; then
-    download() { curl --connect-timeout 10 -s "$1" > "$2" || download_fail "$1"; }
+    download() { curl -fsSL --connect-timeout 10 --max-time 60 "$1" > "$2" || download_fail "$1"; }
 fi

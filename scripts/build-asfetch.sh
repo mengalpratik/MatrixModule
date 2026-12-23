@@ -32,7 +32,7 @@ command -v cargo-ndk >/dev/null 2>&1 || {
 # binaries can't leak the build machine's username / home dir into a public
 # release (otherwise /home/<user>/.cargo/... strings end up in .rodata).
 CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME}=/cargo --remap-path-prefix=${SRC}=/src --remap-path-prefix=${HOME}=/build"
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME}=/cargo --remap-path-prefix=${SRC}=/src --remap-path-prefix=${HOME}=/build -C link-arg=-Wl,-z,max-page-size=16384"
 
 # arm only: asfetch is needed where there's no curl and busybox TLS stalls —
 # i.e. real devices. x86/x86_64 are emulator-only (curl/busybox work there),

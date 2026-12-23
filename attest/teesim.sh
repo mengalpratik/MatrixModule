@@ -209,6 +209,20 @@ teesim_gen_config() {
     # unreachable (keystore2 reports HARDWARE_TYPE_UNAVAILABLE); there, patch has no
     # base key to re-sign and falls through to the real HAL -> BASIC. generation
     # always works and still yields a hardware-backed chain (the keybox is the root).
+    _jesc() {
+        printf '%s' "$1" | awk '{
+            gsub(/\\/, "\\\\")
+            gsub(/"/, "\\\"")
+            gsub(/\r/, "\\r")
+            gsub(/\t/, "\\t")
+            printf "%s%s", (NR > 1 ? "\\n" : ""), $0
+        }'
+    }
+    _j_brand=$(_jesc "$_brand")
+    _j_device=$(_jesc "$_device")
+    _j_product=$(_jesc "$_product")
+    _j_manu=$(_jesc "$_manu")
+    _j_model=$(_jesc "$_model")
     cat > "$_cfg" <<EOF
 {
   "version": 1,
@@ -218,11 +232,11 @@ teesim_gen_config() {
       "mode": "generation",
       "patchLevel": { "system": "$_psys", "vendor": "$_pven", "boot": "$_pboot" },
       "osVersion": "harvested",
-      "brand": "$_brand",
-      "device": "$_device",
-      "product": "$_product",
-      "manufacturer": "$_manu",
-      "model": "$_model",
+      "brand": "$_j_brand",
+      "device": "$_j_device",
+      "product": "$_j_product",
+      "manufacturer": "$_j_manu",
+      "model": "$_j_model",
       "serial": "",
       "imei": "",
       "meid": "",

@@ -30,23 +30,103 @@ TMP=$(as_tmp import.pif.prop)
 # JSON if the first non-space byte is '{', else treat as a prop file.
 FIRST=$(head -c 256 "$SRC" 2>/dev/null | tr -d ' \t\r\n' | cut -c1)
 if [ "$FIRST" = "{" ]; then
-    : > "$TMP"
-    # "KEY":"value"  (string values, incl. FINGERPRINT / *.security_patch)
-    grep -oE '"[A-Za-z0-9_.*]+"[[:space:]]*:[[:space:]]*"[^"]*"' "$SRC" | \
-    while IFS= read -r pair; do
-        k=$(printf '%s' "$pair" | sed -E 's/^"([^"]+)".*/\1/')
-        v=$(printf '%s' "$pair" | sed -E 's/^"[^"]+"[[:space:]]*:[[:space:]]*"(.*)"$/\1/')
-        printf '%s=%s\n' "$k" "$v"
-    done >> "$TMP"
-    # "KEY": <number|true|false>  (e.g. DEVICE_INITIAL_SDK_INT, spoofBuild)
-    grep -oE '"[A-Za-z0-9_.*]+"[[:space:]]*:[[:space:]]*(true|false|[0-9]+)' "$SRC" | \
-    while IFS= read -r pair; do
-        k=$(printf '%s' "$pair" | sed -E 's/^"([^"]+)".*/\1/')
-        v=$(printf '%s' "$pair" | sed -E 's/.*:[[:space:]]*//')
-        printf '%s=%s\n' "$k" "$v"
-    done >> "$TMP"
+    awk '
+    BEGIN { buf = "" }
+    { buf = buf $0 "\n" }
+    function skip_ws(s, p, n) {
+        while (p <= n) {
+            c = substr(s, p, 1)
+            if (c == " " || c == "\t" || c == "\r" || c == "\n") p++
+            else break
+        }
+        return p
+    }
+    function read_str(s, p, n,    out, c, nx) {
+        out = ""
+        if (substr(s, p, 1) != "\"") { str_end = -1; return "" }
+        p++
+        while (p <= n) {
+            c = substr(s, p, 1)
+            if (c == "\\") {
+                p++
+                if (p > n) break
+                nx = substr(s, p, 1)
+                if (nx == "n") out = out "\n"
+                else if (nx == "r") out = out "\r"
+                else if (nx == "t") out = out "\t"
+                else out = out nx
+                p++
+            } else if (c == "\"") {
+                str_end = p + 1
+                return out
+            } else {
+                out = out c
+                p++
+            }
+        }
+        str_end = -1
+        return out
+    }
+    function skip_nested(s, p, n,    depth, inq, c) {
+        depth = 0; inq = 0
+        while (p <= n) {
+            c = substr(s, p, 1)
+            if (inq) {
+                if (c == "\\") { p += 2; continue }
+                if (c == "\"") inq = 0
+            } else {
+                if (c == "\"") inq = 1
+                else if (c == "{" || c == "[") depth++
+                else if (c == "}" || c == "]") {
+                    depth--
+                    if (depth == 0) return p + 1
+                }
+            }
+            p++
+        }
+        return n + 1
+    }
+    END {
+        n = length(buf)
+        p = skip_ws(buf, 1, n)
+        if (substr(buf, p, 1) != "{") exit 1
+        p++
+        while (p <= n) {
+            p = skip_ws(buf, p, n)
+            c = substr(buf, p, 1)
+            if (c == "}" || c == "") break
+            if (c == ",") { p++; continue }
+            if (c != "\"") { p++; continue }
+            k = read_str(buf, p, n)
+            if (str_end < 0) break
+            p = skip_ws(buf, str_end, n)
+            if (substr(buf, p, 1) != ":") continue
+            p = skip_ws(buf, p + 1, n)
+            vc = substr(buf, p, 1)
+            if (vc == "\"") {
+                v = read_str(buf, p, n)
+                if (str_end < 0) break
+                p = str_end
+                gsub(/[\r\n]/, "", v)
+                if (k ~ /^[A-Za-z0-9_.*]+$/) print k "=" v
+            } else if (vc == "{" || vc == "[") {
+                p = skip_nested(buf, p, n)
+            } else {
+                vs = p
+                while (p <= n) {
+                    tc = substr(buf, p, 1)
+                    if (tc == "," || tc == "}" || tc == " " || tc == "\t" || tc == "\r" || tc == "\n") break
+                    p++
+                }
+                v = substr(buf, vs, p - vs)
+                if (k ~ /^[A-Za-z0-9_.*]+$/ && (v == "true" || v == "false" || v ~ /^[0-9]+$/)) {
+                    print k "=" v
+                }
+            }
+        }
+    }' "$SRC" > "$TMP" 2>/dev/null
 else
-    cp -f "$SRC" "$TMP" 2>/dev/null
+    tr -d '\r' < "$SRC" > "$TMP" 2>/dev/null
 fi
 
 if ! grep -q '^FINGERPRINT=google/' "$TMP" 2>/dev/null && \

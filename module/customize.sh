@@ -7,8 +7,11 @@ CONFIG_DIR=/data/adb/tricky_store
 if [ "$BOOTMODE" != true ]; then
   abort "install from a root manager, not recovery"
 fi
-if [ "$KSU" = true ] && [ "$KSU_VER_CODE" -lt 10670 ]; then
-  abort "please update KernelSU + manager first"
+if [ "$KSU" = true ]; then
+  case "${KSU_VER_CODE:-}" in
+    ''|*[!0-9]*) abort "invalid KSU_VER_CODE: ${KSU_VER_CODE:-empty}" ;;
+  esac
+  [ "$KSU_VER_CODE" -lt 10670 ] && abort "please update KernelSU + manager first"
 fi
 
 case "$ARCH" in
@@ -19,6 +22,9 @@ case "$ARCH" in
   *)     abort "unsupported arch: $ARCH" ;;
 esac
 
+case "${API:-}" in
+  ''|*[!0-9]*) abort "invalid Android SDK API: ${API:-empty}" ;;
+esac
 [ "$API" -lt "$MIN_SDK" ] && abort "needs Android 10+ (SDK $MIN_SDK)"
 
 VERSION=$(grep_prop version "${TMPDIR}/module.prop")
@@ -36,7 +42,22 @@ ui_print ""
 for proc in TEESimulator supervisor daemon ta-enhanced TrickyStoreOSS cleverestricky aswatcher; do
   for pid in $(pidof "$proc" 2>/dev/null); do kill -9 "$pid" 2>/dev/null; done
 done
-pkill -9 -f TEESimulator 2>/dev/null || true
+for _pdir in /proc/[0-9]*; do
+  _pid=${_pdir##*/}
+  [ "$_pid" = "$$" ] || [ "$_pid" = "$PPID" ] && continue
+  [ -r "$_pdir/cmdline" ] || continue
+  _cmd=$({ tr '\0' ' ' < "$_pdir/cmdline"; } 2>/dev/null) || continue
+  _arg0=${_cmd%% *}
+  case "${_arg0##*/}" in
+    TEESimulator|app_process|app_process64|app_process32)
+      case "$_cmd" in
+        *org.matrix.TEESimulator*|*"/TEESimulator "*|*"/TEESimulator"|TEESimulator|"TEESimulator "*)
+          kill -9 "$_pid" 2>/dev/null || :
+          ;;
+      esac
+      ;;
+  esac
+done
 
 # deep legacy directories & IPC wipe
 for legacy_dir in /data/adb/cleverestricky /data/adb/matrix_module; do
@@ -251,7 +272,8 @@ else
   ui_print "warning: WebUI index.html missing from package"
 fi
 
-# /data/adb/tricky_store configmkdir -p "$CONFIG_DIR"
+# /data/adb/tricky_store config
+mkdir -p "$CONFIG_DIR"
 
 # Everything of OURS (settings, state, logs) goes under one directory there;
 # import it now so an upgrade from the old one-file-per-toggle layout keeps
@@ -284,7 +306,8 @@ if [ "${ENGINE:-none}" != "none" ] && [ -s "$CONFIG_DIR/custom.pif.prop" ] && \
   fi
 fi
 
-# Deploy Bundled HMA Zygisk Hook Engine (MatrixModule - Hiding Engine)HMA_MODDIR="/data/adb/modules/matrixmodule_hiding_engine"
+# Deploy Bundled HMA Zygisk Hook Engine (MatrixModule - Hiding Engine)
+HMA_MODDIR="/data/adb/modules/matrixmodule_hiding_engine"
 rm -rf /data/adb/modules/hma_oss_zygisk 2>/dev/null || :
 if unzip -l "$ZIPFILE" 2>/dev/null | grep -q "hma_backend/"; then
   ui_print "Deploying MatrixModule Hiding Engine..."
@@ -333,9 +356,11 @@ if unzip -l "$ZIPFILE" 2>/dev/null | grep -q "hma_backend/"; then
   cp -f "$HMA_MODDIR/hmaoss.sh" /data/adb/boot-completed.d/hmaoss.sh 2>/dev/null || :
   chmod 755 /data/adb/boot-completed.d/hmaoss.sh 2>/dev/null || :
 
-  # Ensure default HMA service directory exists
+  # Ensure default HMA service directory exists (restricted to root + system_server)
   mkdir -p /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
-  chmod 777 /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
+  touch /data/misc/hide_my_applist_alwaysstrong/.matrixmodule_managed 2>/dev/null || :
+  chown system:system /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
+  chmod 770 /data/misc/hide_my_applist_alwaysstrong 2>/dev/null || :
 
   # Ensure redundant standalone HMA manager APK is uninstalled
   if pm path org.frknkrc44.hma_oss >/dev/null 2>&1; then

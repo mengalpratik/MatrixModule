@@ -76,13 +76,15 @@ if attest_early 2>/dev/null; then
     attest_start
 fi
 
-# Recovery mode guardresetprop_if_match ro.boot.mode recovery unknown
+# Recovery mode guard
+resetprop_if_match ro.boot.mode recovery unknown
 resetprop_if_match ro.bootmode recovery unknown
 resetprop_if_match ro.boot.bootmode recovery unknown
 resetprop_if_match vendor.boot.mode recovery unknown
 resetprop_if_match vendor.boot.bootmode recovery unknown
 
-# SELinux enforcementresetprop_if_diff ro.boot.selinux enforcing
+# SELinux enforcement
+resetprop_if_diff ro.boot.selinux enforcing
 if ! ${SKIPDELPROP:-false}; then
     delprop_if_exist ro.build.selinux 2>/dev/null || true
 fi
@@ -189,7 +191,22 @@ for proc in supervisor daemon aswatcher; do
 done
 if [ "${ATTEST:-}" != teesim ]; then
   for pid in $(pidof TEESimulator 2>/dev/null); do kill -9 "$pid" 2>/dev/null; done
-  pkill -9 -f TEESimulator 2>/dev/null || true
+  for _pdir in /proc/[0-9]*; do
+    _pid=${_pdir##*/}
+    [ "$_pid" = "$$" ] || [ "$_pid" = "$PPID" ] && continue
+    [ -r "$_pdir/cmdline" ] || continue
+    _cmd=$({ tr '\0' ' ' < "$_pdir/cmdline"; } 2>/dev/null) || continue
+    _arg0=${_cmd%% *}
+    case "${_arg0##*/}" in
+      TEESimulator|app_process|app_process64|app_process32)
+        case "$_cmd" in
+          *org.matrix.TEESimulator*|*"/TEESimulator "*|*"/TEESimulator"|TEESimulator|"TEESimulator "*)
+            kill -9 "$_pid" 2>/dev/null || :
+            ;;
+        esac
+        ;;
+    esac
+  done
 fi
 
 # (Re)start the active engine's daemon whenever it isn't alive - keyed on liveness,
