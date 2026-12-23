@@ -84,6 +84,143 @@ com.nextbillion.groww
 com.angelmobile
 "
 
+# Map Android app UIDs (or multi-user UIDs) to package names via packages.list,
+# falling back to `pm list packages -U` if packages.list is unavailable.
+_map_uids_to_pkgs() {
+    _uids="$1"
+    [ -n "$_uids" ] || return 0
+    _mapped=""
+    if [ -r /data/system/packages.list ]; then
+        _mapped=$(awk -v uids="$_uids" '
+            BEGIN {
+                n = split(uids, a, "\n")
+                for (i = 1; i <= n; i++) if (a[i] != "") U[a[i]] = 1
+            }
+            $2 != "" && ($2 in U) { print $1 }
+        ' /data/system/packages.list 2>/dev/null)
+    fi
+    if [ -z "$_mapped" ] && command -v pm >/dev/null 2>&1; then
+        _mapped=$(pm list packages -U 2>/dev/null | awk -v uids="$_uids" '
+            BEGIN {
+                n = split(uids, a, "\n")
+                for (i = 1; i <= n; i++) if (a[i] != "") U[a[i]] = 1
+            }
+            {
+                pkg = $1; sub(/^package:/, "", pkg)
+                uid = $2; sub(/^uid:/, "", uid)
+                if (uid ~ /^[0-9]+$/) {
+                    aid = uid % 100000
+                    if (aid in U) print pkg
+                }
+            }
+        ' 2>/dev/null)
+    fi
+    [ -n "$_mapped" ] && printf '%s\n' "$_mapped"
+}
+
+# Run a SQLite query against Magisk's policy DB using magisk --sqlite first,
+# then sqlite3, then python3/python (with the path passed via argv).
+_magisk_sql() {
+    _db="$1"
+    _q="$2"
+    if [ "$_db" = "/data/adb/magisk.db" ] && command -v magisk >/dev/null 2>&1; then
+        magisk --sqlite "$_q" 2>/dev/null && return 0
+    fi
+    if command -v sqlite3 >/dev/null 2>&1; then
+        sqlite3 "$_db" "$_q" 2>/dev/null && return 0
+    elif [ -x /system/bin/sqlite3 ]; then
+        /system/bin/sqlite3 "$_db" "$_q" 2>/dev/null && return 0
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import sqlite3,sys; con=sqlite3.connect(sys.argv[1]); print("\n".join("|".join("" if v is None else str(v) for v in r) for r in con.execute(sys.argv[2])))' "$_db" "$_q" 2>/dev/null && return 0
+    elif command -v python >/dev/null 2>&1; then
+        python -c 'import sqlite3,sys; con=sqlite3.connect(sys.argv[1]); print("\n".join("|".join("" if v is None else str(v) for v in r) for r in con.execute(sys.argv[2])))' "$_db" "$_q" 2>/dev/null && return 0
+    fi
+    return 1
+}
+
+# Extract granted app_ids (policy=2, non-expired) or legacy package names from magisk.db.
+_get_magisk_granted_apps() {
+    _now=$(date +%s 2>/dev/null || echo 0)
+    case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    _all_uids=""
+    _legacy_pkgs=""
+    _queried_main=0
+    for _db in /data/adb/magisk.db /data/adb/magisk/magisk.db; do
+        [ -f "$_db" ] || continue
+        if [ "$_db" = "/data/adb/magisk.db" ]; then
+            _queried_main=1
+        fi
+        _raw=""
+        _ok=0
+        if _raw=$(_magisk_sql "$_db" "SELECT uid, until FROM policies WHERE policy=2;"); then
+            _ok=1
+        elif _raw=$(_magisk_sql "$_db" "SELECT uid FROM policies WHERE policy=2;"); then
+            _ok=1
+        elif _raw=$(_magisk_sql "$_db" "SELECT package_name FROM policies WHERE policy=2;"); then
+            _ok=2
+        fi
+        [ "$_ok" = "0" ] && continue
+        [ -n "$_raw" ] || continue
+        if [ "$_ok" = "2" ]; then
+            _lp=$(printf '%s\n' "$_raw" | sed -e 's/^package_name=//' -e 's/\r$//')
+            _legacy_pkgs="${_legacy_pkgs}${_lp}
+"
+        else
+            _u=$(printf '%s\n' "$_raw" | awk -F'|' -v now="$_now" '
+                {
+                    uid = ""; until = 0
+                    for (i = 1; i <= NF; i++) {
+                        f = $i; gsub(/\r/, "", f)
+                        if (index(f, "uid=") == 1) uid = substr(f, 5)
+                        else if (index(f, "until=") == 1) until = substr(f, 7)
+                        else if (i == 1 && f ~ /^[0-9]+$/) uid = f
+                        else if (i == 2 && f ~ /^[0-9]+$/) until = f
+                    }
+                    if (uid !~ /^[0-9]+$/) next
+                    if (until !~ /^[0-9]+$/) until = 0
+                    if (until > 0 && now > 0 && until <= now) next
+                    aid = uid % 100000
+                    if (aid >= 10000) print aid
+                }
+            ' | sort -u)
+            [ -n "$_u" ] && _all_uids="${_all_uids}${_u}
+"
+        fi
+    done
+    # Also support Magisk setups where magisk --sqlite works even if DB file path differs.
+    if [ "$_queried_main" = "0" ] && command -v magisk >/dev/null 2>&1; then
+        _raw=""
+        if _raw=$(magisk --sqlite "SELECT uid, until FROM policies WHERE policy=2;" 2>/dev/null) \
+           || _raw=$(magisk --sqlite "SELECT uid FROM policies WHERE policy=2;" 2>/dev/null); then
+            _u=$(printf '%s\n' "$_raw" | awk -F'|' -v now="$_now" '
+                {
+                    uid = ""; until = 0
+                    for (i = 1; i <= NF; i++) {
+                        f = $i; gsub(/\r/, "", f)
+                        if (index(f, "uid=") == 1) uid = substr(f, 5)
+                        else if (index(f, "until=") == 1) until = substr(f, 7)
+                        else if (i == 1 && f ~ /^[0-9]+$/) uid = f
+                        else if (i == 2 && f ~ /^[0-9]+$/) until = f
+                    }
+                    if (uid !~ /^[0-9]+$/) next
+                    if (until !~ /^[0-9]+$/) until = 0
+                    if (until > 0 && now > 0 && until <= now) next
+                    aid = uid % 100000
+                    if (aid >= 10000) print aid
+                }
+            ' | sort -u)
+            [ -n "$_u" ] && _all_uids="${_all_uids}${_u}
+"
+        fi
+    fi
+    if [ -n "$_all_uids" ]; then
+        _uniq_uids=$(printf '%s' "$_all_uids" | grep -E '^[0-9]+$' | sort -u)
+        _map_uids_to_pkgs "$_uniq_uids"
+    fi
+    [ -n "$_legacy_pkgs" ] && printf '%s' "$_legacy_pkgs"
+}
+
 # Dynamic Root Grant Extractor (KernelSU, Magisk, APatch)
 get_granted_root_apps() {
     {
@@ -94,26 +231,21 @@ get_granted_root_apps() {
         done
 
         # 2. Magisk database policies (policy=2 is POLICY_ALLOW)
-        for db in /data/adb/magisk.db /data/adb/magisk/magisk.db; do
-            [ -f "$db" ] || continue
-            _sql_bin=""
-            if command -v sqlite3 >/dev/null 2>&1; then
-                _sql_bin="sqlite3"
-            elif [ -x "/system/bin/sqlite3" ]; then
-                _sql_bin="/system/bin/sqlite3"
-            fi
+        _get_magisk_granted_apps
 
-            if [ -n "$_sql_bin" ]; then
-                "$_sql_bin" "$db" "SELECT package_name FROM policies WHERE policy=2;" 2>/dev/null
-            elif command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
-                _py_bin="python3"
-                command -v python3 >/dev/null 2>&1 || _py_bin="python"
-                "$_py_bin" -c "import sqlite3; con=sqlite3.connect('$db'); print('\n'.join(r[0] for r in con.execute('SELECT package_name FROM policies WHERE policy=2')))" 2>/dev/null
-            fi
-        done
-
-        # 3. APatch package config & superkeys
-        for f in /data/adb/ap/package_config /data/adb/ap/superkeys /data/adb/ap/.allowlist /data/adb/ap/allowlist; do
+        # 3. APatch package_config CSV (pkg,exclude,allow,uid,to_uid,sctx) - only allow==1
+        if [ -f /data/adb/ap/package_config ]; then
+            awk -F',' '
+                {
+                    pkg = $1; allow = $3
+                    gsub(/[ \t\r]/, "", pkg)
+                    gsub(/[ \t\r]/, "", allow)
+                    if (allow == "1" && pkg != "") print pkg
+                }
+            ' /data/adb/ap/package_config 2>/dev/null
+        fi
+        # Other APatch allowlist files (if present on forks)
+        for f in /data/adb/ap/superkeys /data/adb/ap/.allowlist /data/adb/ap/allowlist; do
             [ -f "$f" ] || continue
             tr -s ' \t\r\n\0"' '\n' < "$f" 2>/dev/null
         done
@@ -302,13 +434,33 @@ sync_config() {
     isolate_mounts "$target_file"
 }
 
-# KernelSU/APatch Mount Namespace Isolation for target apps
+# Mount Namespace Isolation for target apps (KernelSU / APatch / Magisk)
 isolate_mounts() {
     target_file="${1:-$TGT}"
     [ -f "$target_file" ] || return 0
 
     _targets=$(sed 's/[[:space:]]//g' "$target_file" 2>/dev/null | grep -vE '^(#|\[|$)' | sed 's/[!?]*$//' | grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' | sort -u)
     [ -n "$_targets" ] || return 0
+
+    # Resolve nsenter (system binary first, then Magisk/KSU/APatch busybox applet).
+    _ns_bb=""
+    if command -v nsenter >/dev/null 2>&1; then
+        _ns_cmd="nsenter"
+    else
+        _ns_cmd=""
+        for _bb in /data/adb/magisk/busybox /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox \
+                   /data/adb/modules/busybox-ndk/system/*/busybox; do
+            if [ -x "$_bb" ] && "$_bb" --list 2>/dev/null | grep -qx 'nsenter'; then
+                _ns_bb="$_bb"
+                _ns_cmd="nsenter"
+                break
+            fi
+        done
+    fi
+    [ -n "$_ns_cmd" ] || return 0
+
+    _umount=$(command -v umount 2>/dev/null)
+    [ -n "$_umount" ] || _umount="/system/bin/umount"
 
     # Refuse to run unless we can prove each target process has its own mount
     # namespace distinct from PID 1 — unmounting /data/adb in the global mount
@@ -319,14 +471,22 @@ isolate_mounts() {
     _root_mounts="/data/adb /data/adb/modules /data/adb/modules_update /debug_ramdisk /sbin"
 
     for pkg in $_targets; do
+        # Never unmount root paths inside root managers, Termux, or root-granted apps.
+        [ -f "$AS_HIDDEN" ] && grep -qxF "$pkg" "$AS_HIDDEN" 2>/dev/null && continue
+        [ -f "$AS_GRANTED" ] && grep -qxF "$pkg" "$AS_GRANTED" 2>/dev/null && continue
         for pid in $(pidof "$pkg" 2>/dev/null); do
-            [ -d "/proc/$pid" ] || continue
+            case "$pid" in ''|*[!0-9]*) continue ;; esac
+            [ -r "/proc/$pid/mountinfo" ] || continue
             _pid_ns=$(readlink "/proc/$pid/ns/mnt" 2>/dev/null)
             [ -n "$_pid_ns" ] && [ "$_pid_ns" != "$_init_ns" ] || continue
             if grep -qE "(/data/adb|/debug_ramdisk|magisk|kernelsu|apatch)" "/proc/$pid/mountinfo" 2>/dev/null; then
                 for mnt in $_root_mounts; do
                     if awk -v m="$mnt" '$5==m {found=1; exit} END {exit !found}' "/proc/$pid/mountinfo" 2>/dev/null; then
-                        nsenter -t "$pid" -m -- umount -l "$mnt" 2>/dev/null || :
+                        if [ -n "$_ns_bb" ]; then
+                            "$_ns_bb" nsenter -t "$pid" -m -- "$_umount" -l "$mnt" 2>/dev/null || :
+                        else
+                            nsenter -t "$pid" -m -- "$_umount" -l "$mnt" 2>/dev/null || :
+                        fi
                     fi
                 done
             fi
@@ -362,17 +522,19 @@ case "$1" in
         mkdir -p "$AS_DIR" 2>/dev/null || :
         [ -f "$AS_HIDDEN" ] || init_defaults
         if grep -qxF "$pkg" "$AS_HIDDEN" 2>/dev/null; then
-            grep -vxF "$pkg" "$AS_HIDDEN" 2>/dev/null > "$AS_HIDDEN.tmp" || :
-            mv -f "$AS_HIDDEN.tmp" "$AS_HIDDEN" 2>/dev/null || :
+            grep -vxF "$pkg" "$AS_HIDDEN" 2>/dev/null > "$AS_HIDDEN.$$.tmp" || :
+            mv -f "$AS_HIDDEN.$$.tmp" "$AS_HIDDEN" 2>/dev/null || :
         else
             echo "$pkg" >> "$AS_HIDDEN"
         fi
+        chmod 600 "$AS_HIDDEN" 2>/dev/null || :
         sync_config "$3"
         ;;
     set_hidden|set)
         mkdir -p "$AS_DIR" 2>/dev/null || :
-        grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' > "$AS_HIDDEN.tmp" || :
-        mv -f "$AS_HIDDEN.tmp" "$AS_HIDDEN" 2>/dev/null || :
+        grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' > "$AS_HIDDEN.$$.tmp" || :
+        mv -f "$AS_HIDDEN.$$.tmp" "$AS_HIDDEN" 2>/dev/null || :
+        chmod 600 "$AS_HIDDEN" 2>/dev/null || :
         sync_config "$2"
         ;;
     *)

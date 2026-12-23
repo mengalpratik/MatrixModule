@@ -183,6 +183,9 @@ for z in arm64-v8a armeabi-v7a x86 x86_64; do
   fi
 done
 install_file "classes.dex" "$MODPATH"
+chmod 755 "$MODPATH/zygisk" 2>/dev/null || :
+chmod 644 "$MODPATH/zygisk"/*.so "$MODPATH/classes.dex" 2>/dev/null || :
+chcon -R u:object_r:system_lib_file:s0 "$MODPATH/zygisk" 2>/dev/null || :
 
 HAS_ZYGISK_SO=0
 [ -f "$MODPATH/zygisk/$ABI_DIR.so" ] && HAS_ZYGISK_SO=1
@@ -215,9 +218,11 @@ elif [ "$KSU" = "true" ] || [ "$APATCH" = "true" ]; then
   fi
 else
   _zygisk_active=0
+  _has_zmod=0
   for _zmod in zygisksu rezygisk neozygisk; do
     if [ -d "/data/adb/modules/$_zmod" ] && [ ! -f "/data/adb/modules/$_zmod/disable" ]; then
       _zygisk_active=1
+      _has_zmod=1
       break
     fi
   done
@@ -229,6 +234,12 @@ else
     ui_print "[!] WARNING: Magisk Zygisk is OFF and no Zygisk module found"
   else
     ui_print "zygisk found"
+    if [ "$_has_zmod" = "0" ] && command -v magisk >/dev/null 2>&1; then
+      if magisk --denylist status >/dev/null 2>&1 && magisk --denylist ls 2>/dev/null | grep -q '^com\.google\.android\.gms|'; then
+        ui_print "[!] WARNING: Enforce DenyList is ON with GMS denied"
+        ui_print "[!] built-in Zygisk won't inject PIF into GMS (use ZygiskNext/ReZygisk+Shamiko or remove GMS from DenyList)"
+      fi
+    fi
   fi
 fi
 fi
@@ -311,39 +322,49 @@ HMA_MODDIR="/data/adb/modules/matrixmodule_hiding_engine"
 rm -rf /data/adb/modules/hma_oss_zygisk 2>/dev/null || :
 if unzip -l "$ZIPFILE" 2>/dev/null | grep -q "hma_backend/"; then
   ui_print "Deploying MatrixModule Hiding Engine..."
-  mkdir -p "$HMA_MODDIR/zygisk" "$HMA_MODDIR/packages" 2>/dev/null
-  unzip -qqjo "$ZIPFILE" "hma_backend/classes.dex" -d "$HMA_MODDIR" 2>/dev/null || :
+  HMA_STAGE="$HMA_MODDIR/.stage.$$"
+  rm -rf "$HMA_STAGE" 2>/dev/null || :
+  mkdir -p "$HMA_MODDIR/zygisk" "$HMA_MODDIR/packages" "$HMA_STAGE/zygisk" "$HMA_STAGE/packages" 2>/dev/null
+  unzip -qqjo "$ZIPFILE" "hma_backend/classes.dex" -d "$HMA_STAGE" 2>/dev/null || :
   if unzip -l "$ZIPFILE" 2>/dev/null | grep -q "hma_backend/module.prop.engine"; then
-    unzip -qqjo "$ZIPFILE" "hma_backend/module.prop.engine" -d "$HMA_MODDIR" 2>/dev/null || :
-    [ -f "$HMA_MODDIR/module.prop.engine" ] && mv -f "$HMA_MODDIR/module.prop.engine" "$HMA_MODDIR/module.prop"
+    unzip -qqjo "$ZIPFILE" "hma_backend/module.prop.engine" -d "$HMA_STAGE" 2>/dev/null || :
+    [ -f "$HMA_STAGE/module.prop.engine" ] && mv -f "$HMA_STAGE/module.prop.engine" "$HMA_STAGE/module.prop"
   else
-    unzip -qqjo "$ZIPFILE" "hma_backend/module.prop" -d "$HMA_MODDIR" 2>/dev/null || :
+    unzip -qqjo "$ZIPFILE" "hma_backend/module.prop" -d "$HMA_STAGE" 2>/dev/null || :
   fi
-  unzip -qqjo "$ZIPFILE" "hma_backend/update_desc.sh" -d "$HMA_MODDIR" 2>/dev/null || :
-  unzip -qqjo "$ZIPFILE" "hma_backend/hmaoss.sh" -d "$HMA_MODDIR" 2>/dev/null || :
-  unzip -qqjo "$ZIPFILE" "hma_backend/uninstall.sh" -d "$HMA_MODDIR" 2>/dev/null || :
-  touch "$HMA_MODDIR/packages/android"
-  
+  unzip -qqjo "$ZIPFILE" "hma_backend/update_desc.sh" -d "$HMA_STAGE" 2>/dev/null || :
+  unzip -qqjo "$ZIPFILE" "hma_backend/hmaoss.sh" -d "$HMA_STAGE" 2>/dev/null || :
+  unzip -qqjo "$ZIPFILE" "hma_backend/uninstall.sh" -d "$HMA_STAGE" 2>/dev/null || :
+  touch "$HMA_STAGE/packages/android"
+
   # Deploy Signature Banner Image for card background (reuse single root banner)
   if [ -f "$MODPATH/banner.png" ]; then
-    cp -f "$MODPATH/banner.png" "$HMA_MODDIR/banner.png" 2>/dev/null || :
+    cp -f "$MODPATH/banner.png" "$HMA_STAGE/banner.png" 2>/dev/null || :
   elif unzip -l "$ZIPFILE" 2>/dev/null | grep -q "^banner.png"; then
-    unzip -qqjo "$ZIPFILE" "banner.png" -d "$HMA_MODDIR" 2>/dev/null || :
+    unzip -qqjo "$ZIPFILE" "banner.png" -d "$HMA_STAGE" 2>/dev/null || :
   fi
-  chmod 644 "$HMA_MODDIR/banner.png" 2>/dev/null || :
-  
+
+  # Zygisk libs (extracted to staging first so mv -f unlinks live inodes cleanly)
+  unzip -qqjo "$ZIPFILE" "hma_backend/zygisk/$ABI_DIR.so" -d "$HMA_STAGE/zygisk" 2>/dev/null || :
+  unzip -qqjo "$ZIPFILE" "hma_backend/zygisk/arm64-v8a.so" -d "$HMA_STAGE/zygisk" 2>/dev/null || :
+  unzip -qqjo "$ZIPFILE" "hma_backend/zygisk/armeabi-v7a.so" -d "$HMA_STAGE/zygisk" 2>/dev/null || :
+
+  for _hf in classes.dex module.prop update_desc.sh hmaoss.sh uninstall.sh banner.png; do
+    [ -f "$HMA_STAGE/$_hf" ] && mv -f "$HMA_STAGE/$_hf" "$HMA_MODDIR/$_hf" 2>/dev/null || :
+  done
+  [ -f "$HMA_STAGE/packages/android" ] && mv -f "$HMA_STAGE/packages/android" "$HMA_MODDIR/packages/android" 2>/dev/null || :
+  for _so in "$HMA_STAGE"/zygisk/*.so; do
+    [ -f "$_so" ] && mv -f "$_so" "$HMA_MODDIR/zygisk/" 2>/dev/null || :
+  done
+  rm -rf "$HMA_STAGE" 2>/dev/null || :
+  [ -f "$HMA_MODDIR/zygisk/$ABI_DIR.so" ] || ui_print "[!] HMA Engine has no zygisk lib for $ABI_DIR (ARM only)"
+
   # Remove leftover apk/action files or orphan update flags
   rm -f "$HMA_MODDIR/manager.apk" "$HMA_MODDIR/action.sh" "$HMA_MODDIR/action.sh.bak" "$HMA_MODDIR/module.prop.bak" "$HMA_MODDIR/update" 2>/dev/null || :
 
-  # Zygisk libs
-  unzip -qqjo "$ZIPFILE" "hma_backend/zygisk/$ABI_DIR.so" -d "$HMA_MODDIR/zygisk" 2>/dev/null || :
-  unzip -qqjo "$ZIPFILE" "hma_backend/zygisk/arm64-v8a.so" -d "$HMA_MODDIR/zygisk" 2>/dev/null || :
-  unzip -qqjo "$ZIPFILE" "hma_backend/zygisk/armeabi-v7a.so" -d "$HMA_MODDIR/zygisk" 2>/dev/null || :
-  [ -f "$HMA_MODDIR/zygisk/$ABI_DIR.so" ] || ui_print "[!] HMA Engine has no zygisk lib for $ABI_DIR (ARM only)"
-  
   chmod 755 "$HMA_MODDIR" "$HMA_MODDIR/zygisk" "$HMA_MODDIR/packages"
   chmod 755 "$HMA_MODDIR"/*.sh 2>/dev/null || :
-  chmod 644 "$HMA_MODDIR/classes.dex" "$HMA_MODDIR/module.prop" "$HMA_MODDIR/zygisk"/*.so 2>/dev/null || :
+  chmod 644 "$HMA_MODDIR/classes.dex" "$HMA_MODDIR/module.prop" "$HMA_MODDIR/banner.png" "$HMA_MODDIR/zygisk"/*.so 2>/dev/null || :
   chmod 644 "$HMA_MODDIR/packages/android" 2>/dev/null || :
 
   # Enforce SELinux contexts for the sub-module directory so Zygote doesn't crash
@@ -351,7 +372,8 @@ if unzip -l "$ZIPFILE" 2>/dev/null | grep -q "hma_backend/"; then
   chcon -R u:object_r:system_lib_file:s0 "$HMA_MODDIR/zygisk" 2>/dev/null || :
   rm -f "$HMA_MODDIR/disable" "$HMA_MODDIR/remove" 2>/dev/null || :
 
-  # Setup boot-completed hook
+  # Setup boot-completed hook (executed natively on KernelSU/APatch;
+  # Magisk skips boot-completed.d, so service.sh refreshes update_desc.sh too)
   mkdir -p /data/adb/boot-completed.d 2>/dev/null || :
   cp -f "$HMA_MODDIR/hmaoss.sh" /data/adb/boot-completed.d/hmaoss.sh 2>/dev/null || :
   chmod 755 /data/adb/boot-completed.d/hmaoss.sh 2>/dev/null || :

@@ -51,12 +51,28 @@ com.anu.developers3k.rootchecker com.anu.developers3k.rootchecker
 gr.nikolasspyr.integritycheck gr.nikolasspyr.integritycheck
 io.github.vvb2060.keyattestation io.github.vvb2060.keyattestation"
 
-printf '%s\n' "$ENTRIES" | while IFS=' ' read -r _pkg _proc; do
+added=""
+command -v st_get >/dev/null 2>&1 && added=$(st_get denylist_added 2>/dev/null)
+added_changed=0
+
+while IFS=' ' read -r _pkg _proc; do
     [ -n "$_pkg" ] || continue
     # ls prints "<package>|<process>" lines; skip if this exact pair is present.
     printf '%s\n' "$have" | grep -qxF "$_pkg|$_proc" && continue
-    magisk --denylist add "$_pkg" "$_proc" >/dev/null 2>&1
-done
+    if magisk --denylist add "$_pkg" "$_proc" >/dev/null 2>&1; then
+        _pair="$_pkg|$_proc"
+        case ",$added," in
+            *",$_pair,"*) : ;;
+            *) added="${added:+$added,}$_pair"; added_changed=1 ;;
+        esac
+    fi
+done <<EOF
+$ENTRIES
+EOF
+
+if [ "$added_changed" = "1" ] && command -v st_set >/dev/null 2>&1; then
+    st_set denylist_added "$added"
+fi
 
 command -v log >/dev/null 2>&1 && \
     log -t "AlwaysStrong" "DenyList entries synced (enforcement left as-is)"

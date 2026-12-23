@@ -239,6 +239,28 @@ if [ -f "$MODDIR/hma_sync.sh" ]; then
     sh "$MODDIR/hma_sync.sh" sync >/dev/null 2>&1 &
 fi
 
+# Refresh HMA engine module.prop description after boot_completed.
+# KernelSU/APatch also invoke /data/adb/boot-completed.d/hmaoss.sh,
+# whereas Magisk only runs post-fs-data.d / service.d (never boot-completed.d).
+_hma_mod=/data/adb/modules/matrixmodule_hiding_engine
+if [ -f "$_hma_mod/update_desc.sh" ]; then
+    {
+        if [ ! -f "$_hma_mod/disable" ]; then
+            _try=1
+            while [ "$_try" -le 15 ]; do
+                _sf_found=0
+                for _sf in /data/misc/hide_my_applist_*/status.json; do
+                    [ -s "$_sf" ] && { _sf_found=1; break; }
+                done
+                [ "$_sf_found" = "1" ] && break
+                sleep 1
+                _try=$((_try + 1))
+            done
+        fi
+        sh "$_hma_mod/update_desc.sh" >/dev/null 2>&1 || :
+    } &
+fi
+
 
 # Anti-detection hardening (each opt-out via a no_* flag)
 # Runs after the TEE/aswatcher daemons are up. All three degrade quietly if

@@ -147,6 +147,9 @@ MatrixModule is **100% root-agnostic**, rigorously tested across all modern Andr
 > [!NOTE]
 > **Android Version Support:** Android 10, 11, 12, 12L, 13, 14, 15, and Android 16.
 
+> [!TIP]
+> **Recommended Magisk Setup:** Keep Magisk's built-in Zygisk **OFF** and use **Zygisk Next** (or **ReZygisk**) + **Shamiko** with **Enforce DenyList OFF**. If you use built-in Zygisk with Enforce DenyList ON, do **not** put Google Play Services (`com.google.android.gms`) on the DenyList or PIF injection will be blocked. Install **KsuWebUIStandalone** or **MMRL** to open the WebUI on Magisk.
+
 ---
 
 ## 📦 Which Build to Download?

@@ -36,14 +36,31 @@ else
     killall -9 com.google.android.gms.unstable com.android.vending com.android.vending:background com.android.vending:quick_launch >/dev/null 2>&1
 fi
 
-# Remove the DenyList entries we added (entries only, never the enforcement
-# toggle). Only on Magisk; rm by package drops all of that package's processes.
+# Remove only the DenyList entries we actually added (entries only, never the
+# enforcement toggle, and never pre-existing entries the user configured before
+# installing MatrixModule). Only on Magisk.
 if command -v magisk >/dev/null 2>&1; then
-    for p in com.android.vending com.google.android.gms com.google.android.gsf \
-             com.google.android.gm com.anu.developers3k.rootchecker \
-             gr.nikolasspyr.integritycheck io.github.vvb2060.keyattestation; do
-        magisk --denylist rm "$p" >/dev/null 2>&1
-    done
+    _added=""
+    if command -v st_get >/dev/null 2>&1; then
+        _added=$(st_get denylist_added 2>/dev/null)
+    elif [ -f /data/adb/tricky_store/alwaysstrong/state ]; then
+        _added=$(sed -n 's/^denylist_added=//p' /data/adb/tricky_store/alwaysstrong/state 2>/dev/null | head -1)
+    fi
+    if [ -n "$_added" ]; then
+        _old_ifs="$IFS"
+        IFS=','
+        for _pair in $_added; do
+            _p="${_pair%%|*}"
+            _pr="${_pair#*|}"
+            [ -n "$_p" ] || continue
+            if [ "$_pr" != "$_pair" ] && [ -n "$_pr" ]; then
+                magisk --denylist rm "$_p" "$_pr" >/dev/null 2>&1
+            else
+                magisk --denylist rm "$_p" >/dev/null 2>&1
+            fi
+        done
+        IFS="$_old_ifs"
+    fi
 fi
 
 # Our settings, state and logs

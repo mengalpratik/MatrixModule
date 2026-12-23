@@ -1029,6 +1029,8 @@
       'echo "pid_attest=$({ pidof TEESimulator TrickyStoreOSS supervisor 2>/dev/null; for p in $(pidof daemon 2>/dev/null); do { tr \'\\0\' \' \' < "/proc/$p/cmdline" | grep -qE \'tricky_store|TEESimulator|tee_classes\\.dex\'; } 2>/dev/null && echo "$p"; done; } | tr \'\\n\' \' \')"',
       'echo "selinux=$(toybox getenforce 2>/dev/null || getenforce 2>/dev/null || echo unknown)"',
       'echo "deny_cnt=$(magisk --denylist ls 2>/dev/null | grep -c \'com.google.android.gms\' 2>/dev/null || echo 0)"',
+      'echo "deny_enf=$(command -v magisk >/dev/null 2>&1 && magisk --denylist status >/dev/null 2>&1 && echo 1 || echo 0)"',
+      'echo "has_zmod=$(_hz=0; for z in zygisksu rezygisk neozygisk; do [ -d \"/data/adb/modules/$z\" ] && [ ! -f \"/data/adb/modules/$z/disable\" ] && _hz=1; done; echo $_hz)"',
       'echo "hma_status=$(for sf in /data/misc/hide_my_applist_*/status.json; do [ -s "$sf" ] && { grep -o \'\"workMode\"[[:space:]]*:[[:space:]]*[0-9]*\' "$sf" | grep -o \'[0-9]*$\' | head -1; break; }; done)"',
       'echo "hma_ver=$(cat /data/adb/modules/matrixmodule_hiding_engine/module.prop /data/adb/modules/hma_oss_zygisk/module.prop 2>/dev/null | grep -m1 \'^version=\' | cut -d= -f2-)"',
       'echo "hma_mod=$(_hm=0; for d in /data/adb/modules/matrixmodule_hiding_engine /data/adb/modules/hma_oss_zygisk; do [ -d "$d" ] && [ ! -f "$d/disable" ] && [ -n "$(ls "$d/zygisk"/*.so 2>/dev/null)" ] && _hm=1; done; echo $_hm)"',
@@ -1074,7 +1076,10 @@
       }
       // 3. Mount Protection (Magisk DenyList)
       var dcnt=parseInt(d.deny_cnt,10)||0;
-      if(dcnt>0){
+      if(d.has_zmod==="0" && d.deny_enf==="1" && dcnt>0){
+        updateHealthBadge("hDenyBadge","warn","Conflict");
+        updateHealthSub("hDenySub","Enforce ON + GMS denied (breaks PIF)");
+      } else if(dcnt>0){
         updateHealthBadge("hDenyBadge","good","Protected");
         updateHealthSub("hDenySub","GMS DenyListed ("+dcnt+" procs)");
       } else {

@@ -32,7 +32,11 @@ persistprop() {
 }
 
 RESETPROP="resetprop -n"
-[ -f /data/adb/magisk/util_functions.sh ] && [ "$(grep MAGISK_VER_CODE /data/adb/magisk/util_functions.sh | cut -d= -f2)" -lt 27003 ] && RESETPROP=resetprop_hexpatch
+if [ -f /data/adb/magisk/util_functions.sh ]; then
+    _mv=$(grep -m1 '^MAGISK_VER_CODE=' /data/adb/magisk/util_functions.sh 2>/dev/null | cut -d= -f2 | tr -dc '0-9')
+    [ -n "$_mv" ] && [ "$_mv" -lt 27003 ] && RESETPROP=resetprop_hexpatch
+    unset _mv
+fi
 
 # resetprop_hexpatch [-f|--force] <prop name> <new value>
 resetprop_hexpatch() {

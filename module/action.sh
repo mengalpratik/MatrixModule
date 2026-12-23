@@ -362,19 +362,26 @@ fi
 
 # Zygisk Host check
 ZYGISK_HOST="Inactive"
+_has_zmod=0
 for _z in zygisksu rezygisk neozygisk; do
     if [ -d "/data/adb/modules/$_z" ] && [ ! -f "/data/adb/modules/$_z/disable" ]; then
         ZYGISK_HOST="Active"
+        _has_zmod=1
         break
     fi
 done
-if [ "$ZYGISK_HOST" = "Inactive" ] && [ "$KSU" != "true" ] && [ "$APATCH" != "true" ]; then
+if [ "$_has_zmod" = "0" ] && [ "$KSU" != "true" ] && [ "$APATCH" != "true" ]; then
     if command -v magisk >/dev/null 2>&1; then
         _mz=$(magisk --sqlite "select value from settings where key='zygisk'" 2>/dev/null | sed 's/.*value=//')
         [ "$_mz" = "1" ] && ZYGISK_HOST="Active"
     fi
 fi
 diag "Zygisk Host: $ZYGISK_HOST"
+if [ "$_has_zmod" = "0" ] && [ "$ZYGISK_HOST" = "Active" ] && command -v magisk >/dev/null 2>&1; then
+    if magisk --denylist status >/dev/null 2>&1 && magisk --denylist ls 2>/dev/null | grep -q '^com\.google\.android\.gms|'; then
+        row "[!]" "Warning: Enforce DenyList is ON with GMS denied (breaks PIF injection)"
+    fi
+fi
 sleep 1
 
 # Root Hiding (HMA Engine) check

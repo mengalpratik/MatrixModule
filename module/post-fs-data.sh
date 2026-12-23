@@ -27,8 +27,9 @@ as_on rom_spoof_block || SKIPPERSISTPROP=true
 # `magisk --denylist enable` here, which flipped a toggle users deliberately
 # keep off. Leave the user's DenyList state exactly as they set it.
 
-# Sub-Module (HMA Hiding Engine) SELinux Context Safeguard
-# Ensure HMA sub-module has correct SELinux context before Zygote forks
+# Sub-Module (HMA Hiding Engine) & main Zygisk SELinux Context Safeguard
+# Ensure Zygisk libs have correct SELinux context before Zygote forks
+[ -d "$MODPATH/zygisk" ] && chcon -R u:object_r:system_lib_file:s0 "$MODPATH/zygisk" 2>/dev/null || :
 for _hdir in /data/adb/modules/matrixmodule_hiding_engine /data/adb/modules/hma_oss_zygisk; do
   if [ -d "$_hdir" ]; then
     chcon -R u:object_r:system_file:s0 "$_hdir" 2>/dev/null || :
