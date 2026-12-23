@@ -1,5 +1,22 @@
 # MatrixModule changelog
 
+## v1.0.4
+
+
+- Magisk magisk.db auto-hide fix: query via magisk --sqlite first (with sqlite3/python3 fallback), map modern uid/until policies (skipping expired grants and system UIDs, normalizing multi-user UIDs) via packages.list or pm list packages -U, and keep legacy package_name fallback.
+- APatch package_config CSV fix: extract only allow==1 entries so excluded non-root banking apps stay in HMA scope.
+- Mount namespace isolation hardening (hma_sync.sh): add Magisk/KSU/APatch busybox nsenter fallback, resolved umount path, numeric PID and readable mountinfo checks, skip hidden/granted root apps, and use PID-scoped atomic temp files.
+- Magisk boot-completed.d gap fix (service.sh): refresh matrixmodule_hiding_engine/module.prop via update_desc.sh after sys.boot_completed=1.
+- Atomic HMA sub-module deployment (customize.sh) via staging directory + mv -f, plus explicit chmod/chcon u:object_r:system_lib_file:s0 on main module zygisk/ (customize.sh and post-fs-data.sh).
+- Surgical Magisk DenyList tracking & cleanup (denylist.sh + uninstall.sh): record only newly added pkg|proc pairs in alwaysstrong/state (denylist_added=) and remove only those on uninstall.
+- Magisk built-in Zygisk + Enforce DenyList ON + GMS denied conflict warnings across customize.sh, action.sh, and the WebUI health card.
+- Hardened MAGISK_VER_CODE parsing in common_func.sh and added recommended Magisk setup note in README.md.
+
+**Bundled in every build of this release**
+- Play Integrity: PlayIntegrityFork `v19` (Fork builds) · PlayIntegrityFix inject-s `v4.9-inject-s` (inject builds)
+- Keystore: TEESimulator-RS `v6.0.1-307`
+- Not sure which file to grab? See **Which build to download** in the README.
+
 ## v1.0.3
 
 
