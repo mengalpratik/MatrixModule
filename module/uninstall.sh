@@ -13,7 +13,8 @@ done
 for _pdir in /proc/[0-9]*; do
     _pid=${_pdir##*/}
     [ "$_pid" = "$$" ] || [ "$_pid" = "$PPID" ] && continue
-    _cmd=$(tr '\0' ' ' < "$_pdir/cmdline" 2>/dev/null) || continue
+    [ -r "$_pdir/cmdline" ] || continue
+    _cmd=$({ tr '\0' ' ' < "$_pdir/cmdline"; } 2>/dev/null) || continue
     _arg0=${_cmd%% *}
     case "${_arg0##*/}" in
         TEESimulator|TrickyStoreOSS|app_process|app_process64|app_process32)
