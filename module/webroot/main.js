@@ -905,7 +905,7 @@
   // UPI support modal (QR + Copy + intent fallback)
   var upiModal=document.getElementById("upiModal");
   var upiRow=document.getElementById("upiRow");
-  var UPI_ID="iampratikmengal-2@okaxis";
+  var UPI_ID="pratikmengal@ptaxis";
   var UPI_URL="upi://pay?pa="+UPI_ID+"&pn=Pratik%20Mengal&cu=INR";
   if(upiRow&&upiModal){
     upiRow.addEventListener("click",function(){ openM(upiModal); });

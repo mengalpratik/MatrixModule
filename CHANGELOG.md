@@ -23,7 +23,7 @@ Maintenance and stability release introducing keybox provider controls, SELinux 
 
 ### Support & Donation
 - **Buy Me a Coffee**: [buymeacoffee.com/pratikmengal](https://buymeacoffee.com/pratikmengal)
-- **UPI ID**: `iampratikmengal-2@okaxis`
+- **UPI ID**: `pratikmengal@ptaxis`
 - **Author**: Pratik Mengal ([@mengalpratik](https://github.com/mengalpratik))
 
 ## v1.0.0
@@ -63,5 +63,5 @@ Initial official release of **MatrixModule** — the all-in-one, zero-hassle Roo
 
 ### Support & Donation
 - **Buy Me a Coffee**: [buymeacoffee.com/pratikmengal](https://buymeacoffee.com/pratikmengal)
-- **UPI ID**: `iampratikmengal-2@okaxis`
+- **UPI ID**: `pratikmengal@ptaxis`
 - **Author**: Pratik Mengal ([@mengalpratik](https://github.com/mengalpratik))

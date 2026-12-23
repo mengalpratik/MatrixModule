@@ -190,7 +190,7 @@ If **MatrixModule** helped you pass Play Integrity, saved your banking apps, or 
 
 | 🌍 International | 🇮🇳 India (UPI) |
 |:---:|:---:|
-| <a href="https://buymeacoffee.com/pratikmengal" target="_blank"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=%E2%98%95&slug=pratikmengal&button_colour=00E676&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt="Buy Me A Coffee" width="200"/></a><br><br><b>[buymeacoffee.com/pratikmengal](https://buymeacoffee.com/pratikmengal)</b> | <img src="screenshots/upi_qr.png" width="180" alt="UPI QR Code - Pratik Mengal" style="border-radius: 8px;"><br><br><b>UPI ID:</b> <code>iampratikmengal-2@okaxis</code><br><b>Name:</b> Pratik Mengal (Neuro) |
+| <a href="https://buymeacoffee.com/pratikmengal" target="_blank"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20coffee&emoji=%E2%98%95&slug=pratikmengal&button_colour=00E676&font_colour=000000&font_family=Cookie&outline_colour=000000&coffee_colour=ffffff" alt="Buy Me A Coffee" width="200"/></a><br><br><b>[buymeacoffee.com/pratikmengal](https://buymeacoffee.com/pratikmengal)</b> | <img src="screenshots/upi_qr.png" width="180" alt="UPI QR Code - Pratik Mengal" style="border-radius: 8px;"><br><br><b>UPI ID:</b> <code>pratikmengal@ptaxis</code><br><b>Name:</b> Pratik Mengal (Neuro) |
 
 *Every contribution directly supports server mirrors, test devices, and future updates. Thank you! ❤️*
 
